@@ -188,12 +188,12 @@ const ICON_PX = 14
 // The terminal has no Svg: it gets a plain glyph in the same place, as GeminiClaude does.
 const GLYPH: Record<IconName, string> = { settings: '⚙', stats: '▥', alert: '!', route: '›', limits: '≡', power: '○', handoff: '⇄', up: '+', down: '−' }
 
-// `el` is the band's element table, its Svg left out on the terminal. Decorative: the text beside it says the same, so no alt.
+// `el` is the band's element table, its Svg left out on the terminal. The alt is the icon's name: the desktop may drop an Svg whose alt is empty.
 function icon(el: any, name: IconName, color = ICON_GREY) {
   const { Svg, Text } = el
   if (!Svg) return <Text key={`glyph-${name}`} dimColor color={color === ICON_WARN ? 'warning' : undefined}>{GLYPH[name]}</Text>
   const source = `<svg xmlns="http://www.w3.org/2000/svg" width="${ICON_PX}" height="${ICON_PX}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${LUCIDE[name]}</svg>`
-  return <Svg source={source} alt="" width={ICON_PX} height={ICON_PX} />
+  return <Svg source={source} alt={name} width={ICON_PX} height={ICON_PX} />
 }
 
 // An icon on one line with the control or caption it stands for. The terminal gets the node alone.
