@@ -23,7 +23,7 @@ test('a known usage row prices to the expected dollars on both sides (17q)', () 
 })
 
 test('a switch and a summary count against arne, in their own line (17q)', () => {
-  const switched = row({ model: 'claude-opus-5-5', write: 100_000, read: 0, switched: true })
+  const switched = row({ model: 'claude-opus-5-6', write: 100_000, read: 0, switched: true })
   const summary = row({ kind: 'summary', read: 0, input: 100_000, out: 1000 })
   const s = summarize([switched, summary], 0)
   // The default never rewrote the cache: its side prices those writes as reads.
@@ -47,20 +47,20 @@ test('a period filter keeps rows on fixed timestamps only from its start (17q)',
 })
 
 test('a row without usage is skipped, not guessed (17q)', () => {
-  expect(usageRow('turn', 1, undefined, 'claude-opus-5-5')).toBe(undefined)
+  expect(usageRow('turn', 1, undefined, 'claude-opus-5-6')).toBe(undefined)
   const text = [
-    JSON.stringify({ key: 't1', model: 'claude-opus-5-5', effort: 'high' }), // an older decision row
-    JSON.stringify(usageRow('turn', 5, { model: 'claude-sonnet-5-5', input_tokens: 10, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 })),
+    JSON.stringify({ key: 't1', model: 'claude-opus-5-6', effort: 'high' }), // an older decision row
+    JSON.stringify(usageRow('turn', 5, { model: 'claude-sonnet-5-6', input_tokens: 10, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 })),
     '{"type":"usage", torn',
   ].join('\n')
   const rows = parseUsage(text)
   expect(rows.length).toBe(1)
-  expect(rows[0]!.model).toBe('claude-sonnet-5-5')
+  expect(rows[0]!.model).toBe('claude-sonnet-5-6')
 })
 
 test('a pinned turn is priced on the pinned model in both baselines; the turn after a routed prompt is not', () => {
-  const dec = (source: string, key = 'm1') => JSON.stringify({ key, model: 'claude-opus-5-5', effort: 'high', reason: source, source, out: 0, cacheRead: 0, text: 'x' })
-  const opus = JSON.stringify(row({ model: 'claude-opus-5-5' }))
+  const dec = (source: string, key = 'm1') => JSON.stringify({ key, model: 'claude-opus-5-6', effort: 'high', reason: source, source, out: 0, cacheRead: 0, text: 'x' })
+  const opus = JSON.stringify(row({ model: 'claude-opus-5-6' }))
   const text = [
     dec('pin'),
     dec('haiku', 'agent:a1'), // a subagent's decision between the prompt and its turn changes nothing
@@ -71,7 +71,7 @@ test('a pinned turn is priced on the pinned model in both baselines; the turn af
     opus, // arne's pick
   ].join('\n')
   const rows = parseUsage(text)
-  expect(rows.map(r => r.own)).toEqual(['claude-opus-5-5', undefined, undefined])
+  expect(rows.map(r => r.own)).toEqual(['claude-opus-5-6', undefined, undefined])
   const s = summarize(rows, 0)
   const r = rows[1]!
   close(s.spent, 3 * priceOn(r, 'L'))

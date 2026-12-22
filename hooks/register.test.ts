@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 // The session beneath arne: a model /model moves, prompts that enter, requests that go out.
-function engine(on: any, start = 'claude-opus-5-5') {
+function engine(on: any, start = 'claude-opus-5-6') {
   const s = {
     model: start,
     ran: [] as string[],
@@ -90,7 +90,7 @@ test('a model move runs the real /model first, then sends the prompt exactly onc
   expect(s.entered).toEqual(['what is a mutex'])
 
   // arne's own switch, as the app reports it, does not pause arne.
-  await $.classic.PostModelSwitch({ from_model: 'claude-opus-5-5', to_model: 'claude-haiku-5-5', requested_model: 'claude-haiku-5-5', source: 'command' })
+  await $.classic.PostModelSwitch({ from_model: 'claude-opus-5-6', to_model: 'claude-haiku-5-5', requested_model: 'claude-haiku-5-5', source: 'command' })
   expect((await $.command.run({ command: 'arne', args: '' })).text).toContain('arne on')
 
   // The main-loop request keeps the session's model: no silent rewrite.
@@ -201,8 +201,8 @@ test('if routing fails after Send now, the message is back in the prompt box and
 })
 
 test('a model the person picks pauses arne, and every surface says so (17d)', async ($: any, on: any) => {
-  engine(on, 'claude-sonnet-5-5')
-  await $.classic.PostModelSwitch({ from_model: 'claude-sonnet-5-5', to_model: 'claude-opus-5-5', requested_model: 'opus', source: 'picker' })
+  engine(on, 'claude-sonnet-5-6')
+  await $.classic.PostModelSwitch({ from_model: 'claude-sonnet-5-6', to_model: 'claude-opus-5-6', requested_model: 'opus', source: 'picker' })
   expect((await $.command.run({ command: 'arne', args: '' })).text).toContain('arne paused')
   await $.command.run({ command: 'arne', args: 'on' })
   expect((await $.command.run({ command: 'arne', args: '' })).text).toContain('arne on')
@@ -232,8 +232,8 @@ test('the band pickers pin a model by one pick, move /model at once, and Auto un
 })
 
 test('a pick in the app picker pins that tier instead of pausing, and band Auto unpins it (17f)', async ($: any, on: any) => {
-  const { s, clock } = engine(on, 'claude-sonnet-5-5')
-  await $.classic.PostModelSwitch({ from_model: 'claude-sonnet-5-5', to_model: 'claude-opus-5-5', requested_model: 'opus', source: 'sdk' })
+  const { s, clock } = engine(on, 'claude-sonnet-5-6')
+  await $.classic.PostModelSwitch({ from_model: 'claude-sonnet-5-6', to_model: 'claude-opus-5-6', requested_model: 'opus', source: 'sdk' })
   const status = (await $.command.run({ command: 'arne', args: '' })).text
   expect(status).toContain('arne on')
   expect(status).toContain('pinned opus')
@@ -297,10 +297,10 @@ test('the Judge row set to Laya sets backend laya, and Settings says what Laya i
 })
 
 test('a pin from the band or /arne pin moves /model at once, before any prompt (17f)', async ($: any, on: any) => {
-  const { s, clock } = engine(on, 'claude-sonnet-5-5')
+  const { s, clock } = engine(on, 'claude-sonnet-5-6')
   await $.command.run({ command: 'arne', args: 'pin opus high' })
   for (let i = 0; i < 3; i++) await clock.settle()
-  expect(s.ran).toEqual(['/model claude-opus-5-5'])
+  expect(s.ran).toEqual(['/model claude-opus-5-6'])
 
   await $.ui.mount({ plugin: 'arne', surface: 'terminal', component: 'AbovePrompt', props: {}, viewport: { columns: 80, rows: 24 } })
   await pick($, 'model', 'haiku')
@@ -310,7 +310,7 @@ test('a pin from the band or /arne pin moves /model at once, before any prompt (
 })
 
 test('the band never prefixes "arne:", says off in words, and the settings pane is grouped like /config (17b)', async ($: any, on: any) => {
-  engine(on, 'claude-sonnet-5-5')
+  engine(on, 'claude-sonnet-5-6')
   const band = await $.ui.mount({ plugin: 'arne', surface: 'terminal', component: 'AbovePrompt', props: {}, viewport: { columns: 80, rows: 24 } })
   expect(await band.find({ type: 'Text', text: /arne:/ })).toBeUndefined()
   await $.command.run({ command: 'arne', args: 'off' })
@@ -339,7 +339,7 @@ test('a step with no usage keeps the cache size, and the footer gets no status w
 })
 
 test('the band takes its width from bodyColumns: one resting row, short effort labels when narrow (17i)', async ($: any, on: any) => {
-  const { s, clock } = engine(on, 'claude-sonnet-5-5')
+  const { s, clock } = engine(on, 'claude-sonnet-5-6')
   s.usage = { input_tokens: 50_000, output_tokens: 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
   for await (const _ of $.turn.step({ turnId: 'w1', index: 0, model: s.model, effort: 'medium', messageCount: 1 })) {
     // drain
@@ -358,7 +358,7 @@ test('the band takes its width from bodyColumns: one resting row, short effort l
 })
 
 test('a big chat with a warm cache shows no alert; once cold, the alert gives both costs in plain words (17p)', async ($: any, on: any) => {
-  const { s, clock } = engine(on, 'claude-sonnet-5-5')
+  const { s, clock } = engine(on, 'claude-sonnet-5-6')
   s.usage = { input_tokens: 263_000, output_tokens: 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
   for await (const _ of $.turn.step({ turnId: 'h1', index: 0, model: s.model, effort: 'medium', messageCount: 1 })) {
     // drain
@@ -375,7 +375,7 @@ test('a big chat with a warm cache shows no alert; once cold, the alert gives bo
 })
 
 test('on the desktop the resting line is styled Text and the chevron alone is the button (17l)', async ($: any, on: any) => {
-  const { s, clock } = engine(on, 'claude-sonnet-5-5')
+  const { s, clock } = engine(on, 'claude-sonnet-5-6')
   s.usage = { input_tokens: 50_000, output_tokens: 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
   for await (const _ of $.turn.step({ turnId: 'd1', index: 0, model: s.model, effort: 'medium', messageCount: 1 })) {
     // drain
@@ -392,7 +392,7 @@ test('on the desktop the resting line is styled Text and the chevron alone is th
 })
 
 test('a narrow settings pane takes its width from bodyColumns and shows the short effort names (17m)', async ($: any, on: any) => {
-  engine(on, 'claude-sonnet-5-5')
+  engine(on, 'claude-sonnet-5-6')
   const pane = await $.ui.mount({ plugin: 'arne', surface: 'desktop', component: 'AbovePrompt', props: { bodyColumns: 40 }, viewport: { columns: 160, rows: 30 } })
   await $.command.run({ command: 'arne', args: 'settings' })
   expect(await pane.find({ type: 'Button', text: 'XHigh' })).toBeDefined()
@@ -425,7 +425,7 @@ async function stickyOpus($: any, on: any) {
 
 test('a sticky cheaper pick shows stay, switch and handoff with their costs; one handoff on a double press (17w)', async ($: any, on: any) => {
   const { s, clock, disk } = await stickyOpus($, on)
-  expect(s.model).toBe('claude-opus-5-5')
+  expect(s.model).toBe('claude-opus-5-6')
   const band = await $.ui.mount({ plugin: 'arne', surface: 'terminal', component: 'AbovePrompt', props: { bodyColumns: 120 }, viewport: { columns: 120, rows: 40 } })
   await band.press({ key: 'band' })
   expect(await band.find({ type: 'Text', text: 'Stay on Opus' })).toBeDefined()
@@ -437,7 +437,7 @@ test('a sticky cheaper pick shows stay, switch and handoff with their costs; one
   await Promise.all([band.press({ key: 'handoff-row' }).catch(() => undefined), band.press({ key: 'handoff-row' }).catch(() => undefined)])
   for (let i = 0; i < 3; i++) await clock.settle()
   expect(s.ran.filter(r => r.startsWith('/clear')).length).toBe(0)
-  expect(s.model).toBe('claude-opus-5-5')
+  expect(s.model).toBe('claude-opus-5-6')
   expect([...disk.values()].join('')).toContain('GOAL: the parser')
   expect(s.toasts.at(-1)).toContain('Open a new chat on Sonnet')
 })
@@ -458,7 +458,7 @@ test('/arne handoff haiku writes the summary to the clipboard and file, and leav
   await $.command.run({ command: 'arne', args: 'handoff haiku' })
   for (let i = 0; i < 3; i++) await clock.settle()
   expect(s.ran.filter(r => r.startsWith('/clear')).length).toBe(0)
-  expect(s.model).toBe('claude-opus-5-5')
+  expect(s.model).toBe('claude-opus-5-6')
   expect([...disk.values()].join('')).toContain('GOAL: the parser')
   expect(s.toasts.at(-1)).toContain('Open a new chat on Haiku')
   expect((await $.command.run({ command: 'arne', args: 'handoff gpt' })).text).toContain('Usage')
@@ -490,7 +490,7 @@ test('a model pin from the app menu pins both parts: no judge, the effort the ap
   let judged = 0
   on('model.complete', () => (judged++, { value: { text: '{"tier":"S","effort":"low","reason":"x"}', isAnswered: true } }))
   on('turn.start', (_$: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
-  await $.classic.PostModelSwitch({ from_model: 'claude-sonnet-5-5', to_model: 'claude-opus-5-5', requested_model: 'claude-opus-5-5', source: 'sdk' })
+  await $.classic.PostModelSwitch({ from_model: 'claude-sonnet-5-6', to_model: 'claude-opus-5-6', requested_model: 'claude-opus-5-6', source: 'sdk' })
   for (let i = 0; i < 3; i++) await clock.settle()
   s.ran.length = 0
   const r = await $.prompt.submit(typed('tidy up the helpers in this module'))
@@ -505,7 +505,7 @@ test('a model pin from the app menu pins both parts: no judge, the effort the ap
   }
   expect(judged).toBe(0)
   expect(s.ran).toEqual([])
-  expect(s.sent).toEqual(['claude-opus-5-5', 'claude-haiku-5-5'])
+  expect(s.sent).toEqual(['claude-opus-5-6', 'claude-haiku-5-5'])
   expect(s.efforts).toEqual(['medium', 'low'])
 })
 
@@ -523,7 +523,7 @@ test('a pin belongs to its chat: another session starts on Auto, the first keeps
 })
 
 test('the judge gets the conversation so far ahead of the new prompt (17p)', async ($: any, on: any) => {
-  const { clock } = engine(on, 'claude-sonnet-5-5')
+  const { clock } = engine(on, 'claude-sonnet-5-6')
   const prompts: string[] = []
   on('model.complete', (_$: unknown, e: { prompt: string }) => (prompts.push(e.prompt), { value: { text: '{"tier":"M","effort":"medium","reason":"x"}', isAnswered: true } }))
   on('session.messages', () => ({
@@ -579,7 +579,7 @@ test('a finished turn logs its usage, and Stats and /arne stats show the estimat
 const band80 = { plugin: 'arne', surface: 'terminal', component: 'AbovePrompt', props: { bodyColumns: 80 }, viewport: { columns: 80, rows: 24 } } as const
 
 test('"Turn on" shows the on band at once, though arne\'s own config write skips its hook (17u)', async ($: any, on: any) => {
-  const { clock } = engine(on, 'claude-sonnet-5-5')
+  const { clock } = engine(on, 'claude-sonnet-5-6')
   await $.command.run({ command: 'arne', args: 'off' })
   const band = await $.ui.mount(band80)
   expect(await band.find({ type: 'Text', text: 'off' })).toBeDefined()
@@ -590,7 +590,7 @@ test('"Turn on" shows the on band at once, though arne\'s own config write skips
 })
 
 test('a refused config write puts the band back and says so (17u)', async ($: any, on: any) => {
-  const { s, clock } = engine(on, 'claude-sonnet-5-5')
+  const { s, clock } = engine(on, 'claude-sonnet-5-6')
   const band = await $.ui.mount(band80)
   await band.press({ key: 'band' })
   s.deny = 'a managed setting owns arne.auto'
@@ -602,7 +602,7 @@ test('a refused config write puts the band back and says so (17u)', async ($: an
 })
 
 test('the band countdown ticks without a session start, as after a reload (17u)', async ($: any, on: any) => {
-  const { s, clock } = engine(on, 'claude-sonnet-5-5')
+  const { s, clock } = engine(on, 'claude-sonnet-5-6')
   s.usage = { input_tokens: 50_000, output_tokens: 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
   for await (const _ of $.turn.step({ turnId: 'k1', index: 0, model: s.model, effort: 'medium', messageCount: 1 })) {
     // drain
@@ -626,7 +626,7 @@ async function coldHeavy($: any, s: any, clock: any) {
 }
 
 test('heavy "Dismiss" hides the banner (17u)', async ($: any, on: any) => {
-  const { s, clock } = engine(on, 'claude-sonnet-5-5')
+  const { s, clock } = engine(on, 'claude-sonnet-5-6')
   await $.config.set({ key: 'arne.coldTokens', value: 200_000 }) // no cold offer, so the heavy alert shows
   await coldHeavy($, s, clock)
   const band = await $.ui.mount(band80)
@@ -636,7 +636,7 @@ test('heavy "Dismiss" hides the banner (17u)', async ($: any, on: any) => {
 })
 
 test('a double press on "Summarize" runs one compact, and the banner says summarizing (17u)', async ($: any, on: any) => {
-  const { s, clock } = engine(on, 'claude-sonnet-5-5')
+  const { s, clock } = engine(on, 'claude-sonnet-5-6')
   await coldHeavy($, s, clock)
   let release = () => {}
   s.compactGate = new Promise<void>(r => (release = r))
@@ -651,7 +651,7 @@ test('a double press on "Summarize" runs one compact, and the banner says summar
 })
 
 test('/arne unpin redraws the band (17u)', async ($: any, on: any) => {
-  const { clock } = engine(on, 'claude-sonnet-5-5')
+  const { clock } = engine(on, 'claude-sonnet-5-6')
   await $.command.run({ command: 'arne', args: 'pin opus high' })
   for (let i = 0; i < 3; i++) await clock.settle()
   const band = await $.ui.mount(band80)
@@ -662,19 +662,19 @@ test('/arne unpin redraws the band (17u)', async ($: any, on: any) => {
 })
 
 test('/arne backend sets the backend that routing reads (17u)', async ($: any, on: any) => {
-  engine(on, 'claude-sonnet-5-5')
+  engine(on, 'claude-sonnet-5-6')
   await $.command.run({ command: 'arne', args: 'backend heuristic' })
   expect((await $.command.run({ command: 'arne', args: '' })).text).toContain('backend heuristic')
 })
 
 test('/arne backend jev sets the backend and says prompts leave the machine (17s)', async ($: any, on: any) => {
-  engine(on, 'claude-sonnet-5-5')
+  engine(on, 'claude-sonnet-5-6')
   expect((await $.command.run({ command: 'arne', args: 'backend jev' })).text).toContain('leave this machine')
   expect((await $.command.run({ command: 'arne', args: '' })).text).toContain('backend jev')
 })
 
 test('Jev with no TYPESAFE_API_KEY makes no request: Haiku judges, and the why line says so (17s)', async ($: any, on: any) => {
-  const { clock } = engine(on, 'claude-sonnet-5-5')
+  const { clock } = engine(on, 'claude-sonnet-5-6')
   on('env.get', (_$: unknown, e: { name: string }) => ({ value: e.name === 'HOME' ? '/home/t' : undefined }))
   let fetched = 0
   on('http.fetch', () => (fetched++, { value: { status: 200, ok: true, headers: {}, text: '{}' } }))
@@ -703,7 +703,7 @@ function jevHarness(on: any, env: Record<string, string>) {
 }
 
 test('a TypeSafe key in /config, with no env, makes the request with Bearer, and no log row carries it (17s)', async ($: any, on: any) => {
-  const { clock } = engine(on, 'claude-sonnet-5-5')
+  const { clock } = engine(on, 'claude-sonnet-5-6')
   const { fetched, disk } = jevHarness(on, {})
   await $.command.run({ command: 'arne', args: 'backend jev' })
   await $.config.set({ key: 'arne.typesafe_key', value: 'ts-option-key' })
@@ -717,7 +717,7 @@ test('a TypeSafe key in /config, with no env, makes the request with Bearer, and
 })
 
 test('TYPESAFE_API_KEY wins over the /config key (17s)', async ($: any, on: any) => {
-  const { clock } = engine(on, 'claude-sonnet-5-5')
+  const { clock } = engine(on, 'claude-sonnet-5-6')
   const { fetched } = jevHarness(on, { TYPESAFE_API_KEY: 'ts-env-key' })
   await $.command.run({ command: 'arne', args: 'backend jev' })
   await $.config.set({ key: 'arne.typesafe_key', value: 'ts-option-key' })
@@ -727,7 +727,7 @@ test('TYPESAFE_API_KEY wins over the /config key (17s)', async ($: any, on: any)
 })
 
 test('Jev with no key anywhere: Settings says so under Routing with Add key…, which points to /config (17s)', async ($: any, on: any) => {
-  const { s } = engine(on, 'claude-sonnet-5-5')
+  const { s } = engine(on, 'claude-sonnet-5-6')
   jevHarness(on, {})
   await $.command.run({ command: 'arne', args: 'backend jev' })
   const band = await $.ui.mount(band100)
@@ -741,7 +741,7 @@ test('Jev with no key anywhere: Settings says so under Routing with Add key…, 
 })
 
 test('the first prompt after a compact is sent, not held, even past the TTL (17v)', async ($: any, on: any) => {
-  const { s, clock } = engine(on, 'claude-sonnet-5-5')
+  const { s, clock } = engine(on, 'claude-sonnet-5-6')
   await coldHeavy($, s, clock)
   // The kit cannot reload the module, so nothing but state carries the compact: the cache atom, as after a reload.
   await $.classic.PostCompact({ trigger: 'auto', compact_summary: 'summary' })
@@ -753,7 +753,7 @@ test('the first prompt after a compact is sent, not held, even past the TTL (17v
 })
 
 test('one cold Dismiss covers the cold spell: no heavy alert after it; the next cold spell shows them again', async ($: any, on: any) => {
-  const { s, clock } = engine(on, 'claude-sonnet-5-5')
+  const { s, clock } = engine(on, 'claude-sonnet-5-6')
   await coldHeavy($, s, clock)
   const band = await $.ui.mount(band80)
   expect(await band.find({ type: 'Text', text: /^The cache went cold/ })).toBeDefined()
@@ -768,7 +768,7 @@ test('one cold Dismiss covers the cold spell: no heavy alert after it; the next 
 })
 
 test('a session start clears a busy flag a reload left behind: the cold alert has its buttons and Summarize compacts', async ($: any, on: any) => {
-  const { s, clock } = engine(on, 'claude-sonnet-5-5')
+  const { s, clock } = engine(on, 'claude-sonnet-5-6')
   on('command.register', () => ({ value: undefined }))
   on('session.start', (_$: unknown, e: unknown) => e)
   on('env.get', () => ({ value: '/home/t' }))
@@ -799,14 +799,14 @@ test('a subagent gets its model at spawn: never dearer than the chat, effort at 
   })
   await $.config.set({ key: 'arne.subagents', value: 'auto' }) // off by default
   const spawn = (id: string, extra: object = {}) =>
-    $.agent.spawn({ tool_use_id: id, prompt: 'look through the hooks and list every atom', description: 'list atoms', subagentType: 'general-purpose', parentModel: 'claude-opus-5-5', background: false, fork: false, ...extra })
+    $.agent.spawn({ tool_use_id: id, prompt: 'look through the hooks and list every atom', description: 'list atoms', subagentType: 'general-purpose', parentModel: 'claude-opus-5-6', background: false, fork: false, ...extra })
 
-  expect((await spawn('t1')).model).toBe('claude-sonnet-5-5')
+  expect((await spawn('t1')).model).toBe('claude-sonnet-5-6')
   // Its steps keep that model and get the spawn's effort, raised to medium.
-  for await (const _ of $.turn.step({ turnId: 'p1', agentId: 'a-t1', index: 0, model: 'claude-sonnet-5-5', effort: 'high', messageCount: 1 })) {
+  for await (const _ of $.turn.step({ turnId: 'p1', agentId: 'a-t1', index: 0, model: 'claude-sonnet-5-6', effort: 'high', messageCount: 1 })) {
     // drain
   }
-  expect(s.sent).toEqual(['claude-sonnet-5-5'])
+  expect(s.sent).toEqual(['claude-sonnet-5-6'])
   expect(s.efforts).toEqual(['medium'])
 
   // A Haiku chat never sends a Sonnet subagent.
@@ -815,13 +815,13 @@ test('a subagent gets its model at spawn: never dearer than the chat, effort at 
   const before = judged
   // A named model at or under the Subagents ceiling (Sonnet by default) runs as asked.
   expect((await spawn('t3', { model: 'haiku' })).model).toBe('haiku')
-  expect((await spawn('t4', { fork: true })).model).toBe('claude-opus-5-5')
+  expect((await spawn('t4', { fork: true })).model).toBe('claude-opus-5-6')
   expect(judged).toBe(before)
   expect(spawned.slice(2)).toEqual(['haiku', undefined])
 })
 
 test('a long brief is no Opus subagent; a moved one is said on its call; Subagents off and an asked model pass through; the panel footnote counts them (17x, band fix 6)', async ($: any, on: any) => {
-  const { clock } = engine(on, 'claude-sonnet-5-5')
+  const { clock } = engine(on, 'claude-sonnet-5-6')
   on('model.complete', () => ({ value: { text: '{"tier":"S","effort":"low","reason":"a lookup"}', isAnswered: true } }))
   const notices: { tool_use_id: string; text?: string }[] = []
   on('ui.notice', (_$: unknown, e: { tool_use_id: string; text?: string }) => (notices.push(e), { value: undefined }))
@@ -829,13 +829,13 @@ test('a long brief is no Opus subagent; a moved one is said on its call; Subagen
   on('agent.spawn', (_$: unknown, e: any) => (got.push(e), { model: e.model ?? e.parentModel, agentId: `a-${e.tool_use_id}` }))
   await $.config.set({ key: 'arne.subagents', value: 'auto' }) // off by default
   const spawn = (id: string, extra: object = {}) =>
-    $.agent.spawn({ tool_use_id: id, prompt: 'Design the plan: '.padEnd(5000, 'x'), description: 'a task', subagentType: 'general-purpose', parentModel: 'claude-sonnet-5-5', background: false, fork: false, ...extra })
+    $.agent.spawn({ tool_use_id: id, prompt: 'Design the plan: '.padEnd(5000, 'x'), description: 'a task', subagentType: 'general-purpose', parentModel: 'claude-sonnet-5-6', background: false, fork: false, ...extra })
 
   // 5000 chars with "design" and "plan" in it: once fast: hard, Opus. Now the judge's pick, said on the call.
   expect((await spawn('t1')).model).toBe('claude-haiku-5-5')
   expect(notices).toEqual([{ tool_use_id: 't1', text: expect.stringContaining('arne: Haiku') }])
   // The Plan prior is Opus, but a Sonnet chat never sends one dearer than itself.
-  expect((await spawn('t2', { subagentType: 'Plan' })).model).toBe('claude-sonnet-5-5')
+  expect((await spawn('t2', { subagentType: 'Plan' })).model).toBe('claude-sonnet-5-6')
   expect((await spawn('t3', { model: 'haiku' })).model).toBe('haiku')
   expect(notices.length).toBe(1)
 
@@ -850,7 +850,7 @@ test('a long brief is no Opus subagent; a moved one is said on its call; Subagen
   for (let i = 0; i < 3; i++) await clock.settle()
   const n = got.length
   await spawn('t4')
-  expect(got[n]).toEqual({ tool_use_id: 't4', prompt: 'Design the plan: '.padEnd(5000, 'x'), description: 'a task', subagentType: 'general-purpose', parentModel: 'claude-sonnet-5-5', background: false, fork: false })
+  expect(got[n]).toEqual({ tool_use_id: 't4', prompt: 'Design the plan: '.padEnd(5000, 'x'), description: 'a task', subagentType: 'general-purpose', parentModel: 'claude-sonnet-5-6', background: false, fork: false })
   expect((await $.command.run({ command: 'arne', args: 'subagents on' })).text).toBe("arne picks each subagent's model, no ceiling.")
 })
 
@@ -863,17 +863,17 @@ test('the Subagents ceiling caps a named model and the judge, under any parent o
   on('agent.spawn', (_$: unknown, e: any) => (got.push(e), { model: e.model ?? e.parentModel, agentId: `a-${e.tool_use_id}` }))
   await $.config.set({ key: 'arne.subagents', value: 'sonnet' })
   const spawn = (id: string, extra: object = {}) =>
-    $.agent.spawn({ tool_use_id: id, prompt: 'look through the hooks and list every atom', description: 'list atoms', subagentType: 'general-purpose', parentModel: 'claude-opus-5-5', background: false, fork: false, ...extra })
+    $.agent.spawn({ tool_use_id: id, prompt: 'look through the hooks and list every atom', description: 'list atoms', subagentType: 'general-purpose', parentModel: 'claude-opus-5-6', background: false, fork: false, ...extra })
 
   // Named Opus: Sonnet at medium, said on the call, and the effort holds in its steps.
-  expect((await spawn('t1', { model: 'opus' })).model).toBe('claude-sonnet-5-5')
+  expect((await spawn('t1', { model: 'opus' })).model).toBe('claude-sonnet-5-6')
   expect(notices.at(-1)).toEqual({ tool_use_id: 't1', text: 'arne: Sonnet (capped from Opus)' })
-  for await (const _ of $.turn.step({ turnId: 'p1', agentId: 'a-t1', index: 0, model: 'claude-sonnet-5-5', effort: 'high', messageCount: 1 })) {
+  for await (const _ of $.turn.step({ turnId: 'p1', agentId: 'a-t1', index: 0, model: 'claude-sonnet-5-6', effort: 'high', messageCount: 1 })) {
     // drain
   }
   expect(s.efforts.at(-1)).toBe('medium')
   // The judge's Opus under an Opus chat: Sonnet too. A named Haiku stays Haiku.
-  expect((await spawn('t2')).model).toBe('claude-sonnet-5-5')
+  expect((await spawn('t2')).model).toBe('claude-sonnet-5-6')
   expect((await spawn('t3', { model: 'haiku' })).model).toBe('haiku')
   const band = await $.ui.mount({ plugin: 'arne', surface: 'terminal', component: 'AbovePrompt', props: {}, viewport: { columns: 100, rows: 24 } })
   await $.ui.press({ plugin: 'arne', key: 'band' })
@@ -884,12 +884,12 @@ test('the Subagents ceiling caps a named model and the judge, under any parent o
   // A pin is the main chat's: the ceiling still holds.
   await $.command.run({ command: 'arne', args: 'pin opus high' })
   for (let i = 0; i < 3; i++) await clock.settle()
-  expect((await spawn('t5', { model: 'opus' })).model).toBe('claude-sonnet-5-5')
+  expect((await spawn('t5', { model: 'opus' })).model).toBe('claude-sonnet-5-6')
   await $.command.run({ command: 'arne', args: 'unpin' })
 
   expect((await $.command.run({ command: 'arne', args: 'subagents opus' })).text).toBe('arne routes subagents, Opus at most.')
   expect((await spawn('t6', { model: 'opus' })).model).toBe('opus')
-  expect((await spawn('t7')).model).toBe('claude-opus-5-5')
+  expect((await spawn('t7')).model).toBe('claude-opus-5-6')
 
   expect((await $.command.run({ command: 'arne', args: 'subagents off' })).text).toBe('arne leaves subagents on the model they ask for.')
   await spawn('t8', { model: 'opus' })
@@ -979,7 +979,7 @@ test('a cold alert on the chat’s own tier offers a new chat, not a handoff (ba
 const band100 = { plugin: 'arne', surface: 'terminal', component: 'AbovePrompt', props: {}, viewport: { columns: 100, rows: 40 } } as const
 
 test('one press on each settings choice in the panel writes that setting', async ($: any, on: any) => {
-  const { s } = engine(on, 'claude-sonnet-5-5')
+  const { s } = engine(on, 'claude-sonnet-5-6')
   const band = await $.ui.mount(band100)
   await band.press({ key: 'band' })
   await band.press({ key: 'gear' })
@@ -994,7 +994,7 @@ test('one press on each settings choice in the panel writes that setting', async
 })
 
 test('Settings and Stats each open from the panel footer, and ‹ Back returns to the main panel; closing resets the view; /arne settings opens it', async ($: any, on: any) => {
-  engine(on, 'claude-sonnet-5-5')
+  engine(on, 'claude-sonnet-5-6')
   on('env.get', () => ({ value: '/home/t' }))
   on('fs.read', () => ({ value: '' })) // an empty decisions.jsonl: Stats has nothing yet
   const band = await $.ui.mount(band100)
@@ -1054,7 +1054,7 @@ test('Stats shows one With arne headline with a line per baseline, not two compe
 })
 
 test('Subagents reads its ceiling in Settings, not in the panel; no Esc hint, since no key closes the band (fixes 2, 3)', async ($: any, on: any) => {
-  engine(on, 'claude-sonnet-5-5')
+  engine(on, 'claude-sonnet-5-6')
   const band = await $.ui.mount(band100)
   await band.press({ key: 'band' })
   expect(await band.find({ type: 'Text', text: /Esc/ }).catch(() => undefined)).toBeUndefined()
@@ -1067,7 +1067,7 @@ test('Subagents reads its ceiling in Settings, not in the panel; no Esc hint, si
 // --- The redesign: dim secondary text, a quiet resting line, alerts in macOS order ---
 
 test('no Text in the band, panel, alerts, Settings or Stats uses color subtle or inactive', async ($: any, on: any) => {
-  const { s, clock } = engine(on, 'claude-sonnet-5-5')
+  const { s, clock } = engine(on, 'claude-sonnet-5-6')
   on('env.get', () => ({ value: '/home/t' }))
   on('fs.read', () => ({ value: '' }))
   await coldHeavy($, s, clock) // a cold alert over the band
@@ -1086,7 +1086,7 @@ test('no Text in the band, panel, alerts, Settings or Stats uses color subtle or
 })
 
 test('an alert puts dismiss first and its primary last, with the price it spends', async ($: any, on: any) => {
-  const { s, clock } = engine(on, 'claude-sonnet-5-5')
+  const { s, clock } = engine(on, 'claude-sonnet-5-6')
   await coldHeavy($, s, clock)
   const band = await $.ui.mount(band100)
   const cold = (await band.find({ key: 'alert-cold-actions' })).children
@@ -1102,7 +1102,7 @@ test('an alert puts dismiss first and its primary last, with the price it spends
 })
 
 test('Settings starts with ‹ Back, then its title; the Judge row offers Jev; Limits uses the same effort names as the band', async ($: any, on: any) => {
-  engine(on, 'claude-sonnet-5-5')
+  engine(on, 'claude-sonnet-5-6')
   const band = await $.ui.mount(band100)
   await $.command.run({ command: 'arne', args: 'settings' })
   const view = await band.find({ key: 'settings-view' })
@@ -1133,7 +1133,7 @@ function rowsOf(n: any): number {
 }
 
 test('Settings fits the band: side by side from 90 columns in at most 12 rows, stacked at 50, one line per note', async ($: any, on: any) => {
-  engine(on, 'claude-sonnet-5-5')
+  engine(on, 'claude-sonnet-5-6')
   await $.command.run({ command: 'arne', args: 'backend jev' })
   const wide = await $.ui.mount(band100)
   await $.command.run({ command: 'arne', args: 'settings' })
@@ -1156,7 +1156,7 @@ test('Settings fits the band: side by side from 90 columns in at most 12 rows, s
 })
 
 test('the panel: the why sentence, then one footnote with the last turn\'s cost; Settings, Stats and Handoff… left, Turn off right', async ($: any, on: any) => {
-  const { s, clock } = engine(on, 'claude-sonnet-5-5')
+  const { s, clock } = engine(on, 'claude-sonnet-5-6')
   on('turn.start', (_$: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
   on('model.complete', () => ({ value: { text: '{"tier":"M","effort":"medium","reason":"a multi-file edit"}', isAnswered: true } }))
   await $.prompt.submit(typed('refactor the helpers in this module please'))
@@ -1183,8 +1183,8 @@ test('subagents are routed under a Sonnet ceiling by default', async ($: any, on
   engine(on)
   on('model.complete', () => ({ value: { text: '{"tier":"S","effort":"low","reason":"a search"}', isAnswered: true } }))
   on('agent.spawn', (_$: unknown, e: any) => ({ model: e.model ?? e.parentModel, agentId: `a-${e.tool_use_id}` }))
-  const r = await $.agent.spawn({ tool_use_id: 't1', prompt: 'list every atom', description: 'atoms', subagentType: 'Plan', parentModel: 'claude-opus-5-5', background: false, fork: false })
-  expect(r.model).toBe('claude-sonnet-5-5')
+  const r = await $.agent.spawn({ tool_use_id: 't1', prompt: 'list every atom', description: 'atoms', subagentType: 'Plan', parentModel: 'claude-opus-5-6', background: false, fork: false })
+  expect(r.model).toBe('claude-sonnet-5-6')
 })
 
 // The last attempt edited a file, so a short "try again" reads as a failed attempt (route.ts RETRY).
@@ -1208,18 +1208,18 @@ test('a model gets three failed attempts before the retry moves one model up, an
   await send('still 199, that is wrong, try again')
   expect(s.ran).toEqual([])
   await send('still wrong, try again')
-  expect(s.ran).toEqual(['/model claude-sonnet-5-5'])
-  await $.classic.PostModelSwitch({ from_model: 'claude-haiku-5-5', to_model: 'claude-sonnet-5-5', requested_model: 'claude-sonnet-5-5', source: 'command' })
+  expect(s.ran).toEqual(['/model claude-sonnet-5-6'])
+  await $.classic.PostModelSwitch({ from_model: 'claude-haiku-5-5', to_model: 'claude-sonnet-5-6', requested_model: 'claude-sonnet-5-6', source: 'command' })
   // The judge says Haiku again, but the hold keeps Sonnet for two prompts.
   await send('write a script for the other test file')
   await send('write a script for the third test file')
-  expect(s.ran).toEqual(['/model claude-sonnet-5-5'])
+  expect(s.ran).toEqual(['/model claude-sonnet-5-6'])
   await send('write a script for the last test file')
   expect(s.ran.at(-1)).toBe('/model claude-haiku-5-5')
 })
 
 test('the judge never picks Opus, but a failed attempt on Sonnet goes up to it', async ($: any, on: any) => {
-  const { s, clock } = engine(on, 'claude-sonnet-5-5')
+  const { s, clock } = engine(on, 'claude-sonnet-5-6')
   edited(on)
   on('model.complete', () => ({ value: { text: '{"tier":"L","effort":"high","reason":"a design"}', isAnswered: true } }))
   await $.config.set({ key: 'arne.attempts', value: 3 })
@@ -1232,22 +1232,22 @@ test('the judge never picks Opus, but a failed attempt on Sonnet goes up to it',
   for (const t of ['it says 199, that is wrong, try again', 'still 199, that is wrong, try again']) await send(t)
   expect(s.ran).toEqual([])
   await send('still wrong, try again')
-  expect(s.ran).toEqual(['/model claude-opus-5-5'])
+  expect(s.ran).toEqual(['/model claude-opus-5-6'])
 })
 
 test('the same retry words typed again still count as another failed attempt', async ($: any, on: any) => {
-  const { s, clock } = engine(on, 'claude-sonnet-5-5')
+  const { s, clock } = engine(on, 'claude-sonnet-5-6')
   edited(on)
   on('model.complete', () => ({ value: { text: '{"tier":"M","effort":"medium","reason":"a script"}', isAnswered: true } }))
   for (const t of ['write a script that counts the tests', 'try again', 'try again', 'try again']) {
     await $.prompt.submit(typed(t))
     await clock.settle()
   }
-  expect(s.ran).toEqual(['/model claude-opus-5-5'])
+  expect(s.ran).toEqual(['/model claude-opus-5-6'])
 })
 
 test('after Sonnet fails, the hold keeps Opus above the ceiling for two new tasks, then drops back', async ($: any, on: any) => {
-  const { s, clock } = engine(on, 'claude-sonnet-5-5')
+  const { s, clock } = engine(on, 'claude-sonnet-5-6')
   edited(on)
   on('model.complete', () => ({ value: { text: '{"tier":"M","effort":"medium","reason":"a script"}', isAnswered: true } }))
   const send = async (text: string) => {
@@ -1256,24 +1256,24 @@ test('after Sonnet fails, the hold keeps Opus above the ceiling for two new task
   }
   await send('write a script that counts the tests')
   await send('still wrong, try again')
-  expect(s.ran).toEqual(['/model claude-opus-5-5'])
-  await $.classic.PostModelSwitch({ from_model: 'claude-sonnet-5-5', to_model: 'claude-opus-5-5', requested_model: 'claude-opus-5-5', source: 'command' })
+  expect(s.ran).toEqual(['/model claude-opus-5-6'])
+  await $.classic.PostModelSwitch({ from_model: 'claude-sonnet-5-6', to_model: 'claude-opus-5-6', requested_model: 'claude-opus-5-6', source: 'command' })
   await send('write a script for the other test file')
   await send('write a script for the third test file')
-  expect(s.ran).toEqual(['/model claude-opus-5-5']) // no second /model: the hold passes the Sonnet ceiling
+  expect(s.ran).toEqual(['/model claude-opus-5-6']) // no second /model: the hold passes the Sonnet ceiling
   await send('write a script for the last test file')
-  expect(s.ran).toEqual(['/model claude-opus-5-5', '/model claude-sonnet-5-5'])
+  expect(s.ran).toEqual(['/model claude-opus-5-6', '/model claude-sonnet-5-6'])
 })
 
 test('"ok continue" after an escalation to Opus stays on Opus', async ($: any, on: any) => {
-  const { s, clock } = engine(on, 'claude-sonnet-5-5')
+  const { s, clock } = engine(on, 'claude-sonnet-5-6')
   edited(on)
   on('model.complete', () => ({ value: { text: '{"tier":"M","effort":"medium","reason":"a script"}', isAnswered: true } }))
   for (const t of ['write a script that counts the tests', 'still wrong, try again', 'ok continue', 'ok continue', 'ok continue']) {
     await $.prompt.submit(typed(t))
     await clock.settle()
   }
-  expect(s.ran).toEqual(['/model claude-opus-5-5'])
+  expect(s.ran).toEqual(['/model claude-opus-5-6'])
 })
 
 const HAIKU_USAGE = { model: 'claude-haiku-5-5', input_tokens: 1000, output_tokens: 2000, cache_read_input_tokens: 100_000, cache_creation_input_tokens: 0 }
@@ -1315,7 +1315,7 @@ test('Stats sums the day files and the legacy decisions.jsonl, and never writes 
 })
 
 test('a logged prompt is cut to 4,000 characters', async ($: any, on: any) => {
-  const { clock } = engine(on, 'claude-sonnet-5-5')
+  const { clock } = engine(on, 'claude-sonnet-5-6')
   const disk = memDisk(on)
   on('turn.start', (_$: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
   on('model.complete', () => ({ value: { text: '{"tier":"M","effort":"medium","reason":"x"}', isAnswered: true } }))
@@ -1326,7 +1326,7 @@ test('a logged prompt is cut to 4,000 characters', async ($: any, on: any) => {
 })
 
 test('routing state is an atom: "continue" after a settings change (a reload) keeps the previous tier', async ($: any, on: any) => {
-  const { s, clock } = engine(on, 'claude-sonnet-5-5')
+  const { s, clock } = engine(on, 'claude-sonnet-5-6')
   on('model.complete', () => ({ value: { text: '{"tier":"S","effort":"low","reason":"a lookup"}', isAnswered: true } }))
   const ROUTE = { plugin: 'arne', key: 'route' }
   // The kit cannot reload the module, and a reload keeps atoms only. So the atom is made to hold what an
@@ -1343,7 +1343,7 @@ test('routing state is an atom: "continue" after a settings change (a reload) ke
   expect(written.at(-1).prev.tier).toBe('S')
   await $.config.set({ key: 'arne.coldTokens', value: 40_000 })
   await send('continue')
-  expect(s.ran).toEqual(['/model claude-haiku-5-5', '/model claude-opus-5-5'])
+  expect(s.ran).toEqual(['/model claude-haiku-5-5', '/model claude-opus-5-6'])
 })
 
 test('on a model with no tier (Fable) arne stands by; the band asks once, and "Let arne route" moves the chat', async ($: any, on: any) => {
@@ -1383,7 +1383,7 @@ test('on a model with no tier (Fable) arne stands by; the band asks once, and "L
   expect('drop' in r2 && r2.drop !== undefined).toBe(true)
   await clock.settle()
   expect(judged).toBe(1)
-  expect(s.ran).toEqual(['/model claude-sonnet-5-5'])
+  expect(s.ran).toEqual(['/model claude-sonnet-5-6'])
 })
 
 test('"Stay on Fable" ends the question and arne keeps standing by', async ($: any, on: any) => {
@@ -1401,11 +1401,11 @@ test('"Stay on Fable" ends the question and arne keeps standing by', async ($: a
 // --- Band fixes: panel while paused or off, handoff truth, double feedback ---
 
 test('paused and off: the chevron opens a panel with Settings and Stats; Settings opens', async ($: any, on: any) => {
-  engine(on, 'claude-sonnet-5-5')
+  engine(on, 'claude-sonnet-5-6')
   on('env.get', () => ({ value: '/home/t' }))
   on('fs.read', () => ({ value: '' }))
   for (const go of [
-    () => $.classic.PostModelSwitch({ from_model: 'claude-sonnet-5-5', to_model: 'claude-opus-5-5', requested_model: 'opus', source: 'picker' }),
+    () => $.classic.PostModelSwitch({ from_model: 'claude-sonnet-5-6', to_model: 'claude-opus-5-6', requested_model: 'opus', source: 'picker' }),
     () => $.command.run({ command: 'arne', args: 'off' }),
   ]) {
     await go()

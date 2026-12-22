@@ -2,7 +2,7 @@
 
 **a**uto **r**oute a**n**d **e**ffort
 
-**Your typo fix doesn't need Opus.** arne is a Claude Code plugin that sends each prompt to the cheapest model and effort that can handle it (Haiku 5.5, Sonnet 5.5 or Opus 5.5), and does the cache math before you switch or hand off a big chat.
+**Your typo fix doesn't need Opus.** arne is a Claude Code plugin that sends each prompt to the cheapest model and effort that can handle it (Haiku 5.5, Sonnet 5.6 or Opus 5.6), and does the cache math before you switch or hand off a big chat.
 
 In real use, arne cost about **38% less** than running every turn on Opus: $290.02 against $469.65 at list prices, over 1,397 turns in four weeks (20 October to 16 November 2026). That is one person's log and an estimate from `/arne stats`. The baseline is all-Opus, so if you would have used Sonnet anyway, you save less. For the bench, see [Bench](#bench).
 

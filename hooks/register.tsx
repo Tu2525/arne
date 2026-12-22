@@ -196,6 +196,16 @@ function icon(el: any, name: IconName, color = ICON_GREY) {
   return <Svg source={source} alt={name} width={ICON_PX} height={ICON_PX} />
 }
 
+// arne's mark on the apps: a two-tone faceted diamond in the Claude orange, which grows a little under the pointer and says what arne is in a tooltip.
+// Interactive Svg is drawn in a script-less frame, so a CSS :hover and a <title> work there; a fixed orange because an Svg cannot follow the theme.
+const MARK_PX = 16
+function mark(el: any) {
+  const { Svg, Text } = el
+  if (!Svg) return <Text color="claude">◆</Text>
+  const source = `<svg xmlns="http://www.w3.org/2000/svg" width="${MARK_PX}" height="${MARK_PX}" viewBox="0 0 16 16"><title>arne picks the model for each message</title><style>.g{transform-box:fill-box;transform-origin:center;transition:transform .15s ease-out}svg:hover .g{transform:scale(1.18) rotate(8deg)}</style><g class="g" stroke-linejoin="round" stroke-width="1.2"><path d="M8 1.6 14.4 8 8 14.4 1.6 8Z" fill="#c9674a" stroke="#c9674a"/><path d="M8 1.6 14.4 8 8 8Z" fill="#f0a283" stroke="#f0a283"/><path d="M8 8 14.4 8 8 14.4Z" fill="#d97757" stroke="#d97757"/></g></svg>`
+  return <Svg source={source} alt="arne" width={MARK_PX} height={MARK_PX} isInteractive />
+}
+
 // An icon on one line with the control or caption it stands for. The terminal gets the node alone.
 // A Button takes only text inside it, so the icon sits beside the Button, not in it.
 function withIcon(el: any, name: IconName, node: unknown, color?: string) {
@@ -1580,12 +1590,12 @@ export const register: Register = (on, options) => {
     const busy = (await read($, compacting)) ? <Text key="busy" dimColor>summarizing…</Text> : undefined
     const heavyGone = c ? (await read($, heavyDismissed)) === (c.warmUntil[c.model] ?? 0) : false
     const sample: Record<BandState, Parameters<typeof bandText>[0]> = {
-      routing: { off: false, paused: false, routing: true, model: 'claude-sonnet-5-5', effort: 'medium', warmLeftMs: 0, C: 0 },
-      off: { off: true, paused: false, routing: false, model: 'claude-sonnet-5-5', warmLeftMs: 0, C: 0 },
-      paused: { off: false, paused: true, routing: false, model: 'claude-opus-5-5', effort: 'high', warmLeftMs: 0, C: 0 },
-      cold: { off: false, paused: false, routing: false, model: 'claude-opus-5-5', effort: 'high', warmLeftMs: 0, C: 120_000 },
-      heavy: { off: false, paused: false, routing: false, model: 'claude-opus-5-5', effort: 'high', warmLeftMs: 600_000, C: 160_000 },
-      normal: { off: false, paused: false, routing: false, model: 'claude-sonnet-5-5', effort: 'medium', warmLeftMs: 38 * 60_000, C: 80_000 },
+      routing: { off: false, paused: false, routing: true, model: 'claude-sonnet-5-6', effort: 'medium', warmLeftMs: 0, C: 0 },
+      off: { off: true, paused: false, routing: false, model: 'claude-sonnet-5-6', warmLeftMs: 0, C: 0 },
+      paused: { off: false, paused: true, routing: false, model: 'claude-opus-5-6', effort: 'high', warmLeftMs: 0, C: 0 },
+      cold: { off: false, paused: false, routing: false, model: 'claude-opus-5-6', effort: 'high', warmLeftMs: 0, C: 120_000 },
+      heavy: { off: false, paused: false, routing: false, model: 'claude-opus-5-6', effort: 'high', warmLeftMs: 600_000, C: 160_000 },
+      normal: { off: false, paused: false, routing: false, model: 'claude-sonnet-5-6', effort: 'medium', warmLeftMs: 38 * 60_000, C: 80_000 },
     }
     // Not routing (paused, off or standing by): the band shows what the app runs, with the app's own effort.
     const routes = mode === 'on' && !standby
@@ -1834,7 +1844,7 @@ export const register: Register = (on, options) => {
           {mode === 'paused' || mode === 'off' ? (
             <Box flexDirection="column">
               <Box flexDirection="row" alignItems="center" gap={1}>
-                <Text color="claude">◆</Text>
+                {mark(el)}
                 <Text weight="semibold">arne</Text>
                 <Text dimColor>{mode === 'paused' ? `paused · you picked ${appModel ? shortModel(appModel) : 'a model'}` : 'off'}</Text>
                 <Button key="auto" plain label={mode === 'paused' ? 'Resume' : 'Turn arne on'} onPress={() => toggleAuto($)} />
@@ -1854,7 +1864,7 @@ export const register: Register = (on, options) => {
             <Box flexDirection="column">
               {gui ? (
                 <Box key="band-line" flexDirection="row" alignItems="center" gap={1}>
-                  <Text color="claude">◆</Text>
+                  {mark(el)}
                   <Text weight="semibold">arne</Text>
                   <Text>{lineText}</Text>
                   <Box flexGrow={1} flexShrink={1} minWidth={0}>

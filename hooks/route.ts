@@ -16,8 +16,8 @@ export type Ctx = {
 
 export const MODEL: Record<Tier, string> = {
   S: 'claude-haiku-5-5',
-  M: 'claude-sonnet-5-5',
-  L: 'claude-opus-5-5',
+  M: 'claude-sonnet-5-6',
+  L: 'claude-opus-5-6',
 }
 
 const PRIORS: Record<string, Verdict> = {

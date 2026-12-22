@@ -1,5 +1,5 @@
 // Pure cost model, in units of one Sonnet uncached input token.
-// List prices per million input tokens (2026-11): Haiku 5.5 $0.10, Sonnet 5.5 $2, Opus 5.5 $4. Output is 5× input on each.
+// List prices per million input tokens (2026-11): Haiku 5.5 $0.10, Sonnet 5.6 $2, Opus 5.6 $4. Output is 5× input on each.
 // The 1h cache write ratio is from effortless 1.71.0 (MIT, HeyCubit), measured.
 import type { Tier } from './route'
 
@@ -66,7 +66,7 @@ export function paysOffAfter(row: Row, stay: Row, max = 20): number | undefined 
 /** What a row costs over this turn and the next `turns - 1`: the "best" tag goes to the cheapest. */
 export const overTurns = (row: Row, turns = 5) => row.first + (turns - 1) * row.after
 
-/** Units to dollars: Sonnet 5.5 input is $2 per million tokens. ponytail: fixed rate, read real prices if they change. */
+/** Units to dollars: Sonnet 5.6 input is $2 per million tokens. ponytail: fixed rate, read real prices if they change. */
 export const dollars = (units: number) => (units * 2) / 1e6
 
 // --- Cache clock helpers (ported from effortless cacheTtlOf / mostlyCached) ---

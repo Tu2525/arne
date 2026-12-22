@@ -25,7 +25,7 @@ Nothing in the repo was changed except adding this file.
 
 `hooks/register.tsx:656-657`. After a failed attempt on Sonnet, arne moves to Opus. The next prompt is meant to stay on Opus for `HOLD_TURNS = 2`. It doesn't: the hold raises the tier to L, then `clampTier` cuts it back to `modelCeiling` (Sonnet by default), because only `source === 'escalate'` is allowed past the ceiling.
 
-Probe: start on Sonnet, send a task, send "still wrong, try again", then send a new task. Commands run: `/model claude-opus-5-5`, then `/model claude-sonnet-5-5`. So the person pays an Opus cache write, then a Sonnet one, and lands back on the model that failed.
+Probe: start on Sonnet, send a task, send "still wrong, try again", then send a new task. Commands run: `/model claude-opus-5-6`, then `/model claude-sonnet-5-6`. So the person pays an Opus cache write, then a Sonnet one, and lands back on the model that failed.
 
 The existing test (`register.test.ts:1062`) only covers Haiku → Sonnet, which is under the ceiling, so it passes.
 
