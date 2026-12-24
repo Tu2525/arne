@@ -82,6 +82,8 @@ const disabling = atom({ plugin: 'arne', key: 'disabling' } as const, false)
 const currentAtom = atom({ plugin: 'arne', key: 'current' } as const, null)
 // The session model arne expects: the one it last switched to, or last saw. A switch to another tier is the person's.
 const expectedAtom = atom({ plugin: 'arne', key: 'expected' } as const, null)
+// The model arne last told this chat it runs on; null while the app's own line (the session's model) is the latest.
+const told = atom({ plugin: 'arne', key: 'told' } as const, null)
 // A Summarize, then send/continue is running: its compaction must not also send "Continue".
 const compactSendingAtom = atom({ plugin: 'arne', key: 'compactSending' } as const, false)
 // The tier the last handoff went to, for the panel's note; the "Handoff…" item's tier list is open (17w).
@@ -830,7 +832,9 @@ async function stayPlan($: any, decided: Decision): Promise<Plan> {
 async function routeAndSend($: any, text: string) {
   typedByPerson.add(text)
   const d = await decideMain($, text)
-  if (d) planned.set(text, await planFor($, d))
+  const plan = d && (await planFor($, d))
+  if (plan) planned.set(text, plan)
+  await tellModel($, plan?.run)
   await sendAsUser($, text)
 }
 
@@ -1085,6 +1089,25 @@ async function cacheTouched($: any, model: string, usage: unknown) {
   armTick($)
 }
 
+// The app names the session's model in the chat and never sees a move made on the request, so the model
+// would call itself by the wrong name. Said on a change only, as a new last row: the cache is kept.
+// Called before the prompt enters: a row appended at turn.start reaches the model one turn late.
+// shortcut: a typed slash command or attachment is decided at turn.start, so its turn gets no note; the next typed prompt does.
+async function tellModel($: any, run?: Run) {
+  try {
+    const session: string = await $.session.model()
+    const runs = run?.base && run.tier !== run.base ? MODEL[run.tier] : session
+    const chat: string = await $.session.id()
+    const t: { chat: string; model: string } | null = await read($, told)
+    if (runs === (t?.chat === chat ? t.model : session)) return
+    const text = `The user has arne route each prompt to a model. From this prompt on, the model answering is ${runs}: that is you. The environment info names the session's default model (${session}), which arne overrides per request, so the two do not conflict. If asked which model you are, answer ${runs}. Otherwise do not mention this.`
+    await $.session.append({ message: { type: 'user', content: [{ type: 'text', text }] } })
+    await update($, told, () => ({ chat, model: runs }))
+  } catch {
+    // The name is a courtesy: the turn goes on without it.
+  }
+}
+
 export const register: Register = (on, options) => {
   live = { ...DEFAULTS, ...(options as Partial<Live>) }
   live.subagents = subCeiling(live.subagents)
@@ -1148,6 +1171,7 @@ export const register: Register = (on, options) => {
     }
     await update($, expectedAtom, () => e.to_model)
     await update($, sessionModel, () => e.to_model)
+    if (e.from_model !== e.to_model) await update($, told, () => null) // the app names the new one itself
     await showStatus($)
     return r
   }).catch(($, e, next) => next(e))
@@ -1206,6 +1230,7 @@ export const register: Register = (on, options) => {
     // made the first prompt after a compact read as a cold 100k chat and get held (17v). No cache until
     // the next response lands (cacheTouched); planSwitch then reads the chat as a boundary.
     await update($, cache, () => null)
+    await update($, told, () => null) // the app names the session's model again after a compact
     const r = await next(e)
     if (e.trigger === 'manual' && !(await read($, compactSendingAtom)) && live.continueAfterCompact && !(await read($, held)) && midTask(lastReason, e.compact_summary)) {
       $.clock.after(0, () => routeAndSend($, CONTINUE_TEXT))
@@ -1223,7 +1248,10 @@ export const register: Register = (on, options) => {
     typedByPerson.add(e.command ? `/${e.command.name}` : e.text)
     // Commands and attachments are not judged or held here (a held one would lose them): turn.start routes them.
     if (e.command || e.attachments?.length) return next(e)
-    if ((await modeOf($)) !== 'on') return next(e)
+    if ((await modeOf($)) !== 'on') {
+      await tellModel($)
+      return next(e)
+    }
     if (e.origin.kind !== 'bridge' && !(await read($, held)) && (await coldOffer($, await $.clock.now()))) {
       await update($, held, () => e.text)
       if (live.notes) $.ui.log('arne: holding your message, the cache is cold. Pick an option above the prompt.')
@@ -1231,7 +1259,9 @@ export const register: Register = (on, options) => {
     }
     await update($, routing, () => true)
     const d = await decideMain($, e.text).finally(() => update($, routing, () => false))
-    if (d) planned.set(e.text, await planFor($, d))
+    const plan = d && (await planFor($, d))
+    if (plan) planned.set(e.text, plan)
+    await tellModel($, plan?.run)
     return next(e)
   }).catch(($, e, next) => next(e))
 

@@ -17,6 +17,7 @@ function engine(on: any, start = 'claude-opus-5-5') {
     rowPrefix: undefined as string | undefined,
     rows: [] as { key: string; provider: { plugin: string } }[],
     writes: [] as string[],
+    notes: [] as string[], // rows appended for the model to read
   }
   const clock = mock.clock(on, { now: 1_000_000 })
   mock.store(on)
@@ -38,6 +39,10 @@ function engine(on: any, start = 'claude-opus-5-5') {
   on('classic.PostModelSwitch', () => ({}))
   on('classic.PostCompact', () => ({}))
   on('session.model', () => ({ value: s.model }))
+  on('session.append', (_$: unknown, e: any, next: any) => {
+    s.notes.push(e.message.content[0].text)
+    return next(e)
+  })
   on('prompt.submit', (_$: unknown, e: { text: string }) => {
     s.entered.push(e.text)
     return { text: e.text }
@@ -1399,4 +1404,41 @@ test('near the weekly limit arne routes cheaper, keeps the Sonnet-first kinds, a
   k.weekly = 50
   v = { tier: 'M', effort: 'low', reason: 'small change' }
   expect((await turn($, k.s, k.clock, 'add another flag to the other script')).model).toBe('claude-sonnet-5-6')
+})
+
+test('the model is told its real name when arne moves a request, once per change', async ($: any, on: any) => {
+  const { s, clock } = engine(on)
+  let sid = 'A'
+  on('session.id', () => ({ value: sid }))
+  judge(on, () => 'S')
+  const ask = (text: string) => turn($, s, clock, text)
+
+  // Before the turn starts: a note appended later reaches the model one turn late.
+  await $.prompt.submit(typed('what is a mutex'))
+  expect(s.notes).toEqual([expect.stringContaining('claude-haiku-5-5')])
+  await $.turn.start({ text: 'what is a mutex', turnId: 'named' })
+  await ask('what is a semaphore')
+  expect(s.notes.length).toBe(1) // same model: nothing new to say
+
+  await $.command.run({ command: 'arne', args: 'off' }) // back on the session's own model
+  await ask('what is a monitor')
+  expect(s.notes.length).toBe(2)
+  expect(s.notes[1]).toContain('claude-opus-5-5')
+
+  // Another chat opens with the app's own line, which is right while arne is off.
+  sid = 'B'
+  await ask('what is a deadlock')
+  expect(s.notes.length).toBe(2)
+
+  // The app names the model itself after a real switch and after a compact: arne corrects it again if it moves.
+  await $.command.run({ command: 'arne', args: 'on' })
+  await ask('what is a livelock')
+  expect(s.notes.length).toBe(3)
+  await $.classic.PostCompact({ trigger: 'auto', compact_summary: 'x' })
+  await ask('what is a spinlock')
+  expect(s.notes.length).toBe(4)
+  s.model = 'claude-sonnet-5-6'
+  await $.classic.PostModelSwitch({ from_model: 'claude-opus-5-5', to_model: s.model, requested_model: 'sonnet', source: 'picker' })
+  await ask('what is a futex')
+  expect(s.notes.length).toBe(4) // paused on the model the person picked
 })
