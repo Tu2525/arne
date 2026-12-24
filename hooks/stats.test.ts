@@ -47,10 +47,10 @@ test('a row without usage is skipped, not guessed (17q)', () => {
   expect(usageRow('turn', 1, undefined, 'claude-opus-5-5')).toBe(undefined)
   const text = [
     JSON.stringify({ key: 't1', model: 'claude-opus-5-5', effort: 'high' }), // an older decision row
-    JSON.stringify(usageRow('turn', 5, { model: 'claude-sonnet-5-5', input_tokens: 10, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 })),
+    JSON.stringify(usageRow('turn', 5, { model: 'claude-sonnet-5-6', input_tokens: 10, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 })),
     '{"type":"usage", torn',
   ].join('\n')
   const rows = parseUsage(text)
   expect(rows.length).toBe(1)
-  expect(rows[0]!.model).toBe('claude-sonnet-5-5')
+  expect(rows[0]!.model).toBe('claude-sonnet-5-6')
 })

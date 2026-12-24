@@ -1591,12 +1591,12 @@ export const register: Register = (on, options) => {
     const busy = (await read($, compacting)) ? <Text key="busy" dimColor>summarizing…</Text> : undefined
     const heavyGone = c ? (await read($, heavyDismissed)) === (c.warmUntil[c.model] ?? 0) : false
     const sample: Record<BandState, Parameters<typeof bandText>[0]> = {
-      routing: { off: false, paused: false, routing: true, model: 'claude-sonnet-5-5', effort: 'medium', warmLeftMs: 0, C: 0 },
-      off: { off: true, paused: false, routing: false, model: 'claude-sonnet-5-5', warmLeftMs: 0, C: 0 },
+      routing: { off: false, paused: false, routing: true, model: 'claude-sonnet-5-6', effort: 'medium', warmLeftMs: 0, C: 0 },
+      off: { off: true, paused: false, routing: false, model: 'claude-sonnet-5-6', warmLeftMs: 0, C: 0 },
       paused: { off: false, paused: true, routing: false, model: 'claude-opus-5-5', effort: 'high', warmLeftMs: 0, C: 0 },
       cold: { off: false, paused: false, routing: false, model: 'claude-opus-5-5', effort: 'high', warmLeftMs: 0, C: 120_000 },
       heavy: { off: false, paused: false, routing: false, model: 'claude-opus-5-5', effort: 'high', warmLeftMs: 600_000, C: 160_000 },
-      normal: { off: false, paused: false, routing: false, model: 'claude-sonnet-5-5', effort: 'medium', warmLeftMs: 38 * 60_000, C: 80_000 },
+      normal: { off: false, paused: false, routing: false, model: 'claude-sonnet-5-6', effort: 'medium', warmLeftMs: 38 * 60_000, C: 80_000 },
     }
     // Paused or off, arne sends nothing of its own: show what the app runs, never the last decision.
     const mode = await modeOf($)

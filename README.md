@@ -2,7 +2,7 @@
 
 **a**uto **r**oute a**n**d **e**ffort
 
-**Your typo fix doesn't need Opus.** arne is a Claude Code plugin that sends each prompt to the cheapest model and effort that can handle it (Haiku 5.5, Sonnet 5.5 or Opus 5.5), and does the cache math before you switch or hand off a big chat.
+**Your typo fix doesn't need Opus.** arne is a Claude Code plugin that sends each prompt to the cheapest model and effort that can handle it (Haiku 5.5, Sonnet 5.6 or Opus 5.5), and does the cache math before you switch or hand off a big chat.
 
 In its bench, arne cost **53% less per task** than running everything on Opus, and 35% less than effortless.
 

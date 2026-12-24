@@ -53,7 +53,7 @@ test('cache clock helpers', () => {
   expect(nextTtl('5m', warmRead, 10 * 60_000)).toBe('1h')
   expect(nextTtl('1h', { ...warmRead, cache_creation: { ephemeral_5m_input_tokens: 3 } }, 1000)).toBe('1h')
   expect(contextOf({ input_tokens: 1, cache_read_input_tokens: 2, cache_creation_input_tokens: 3 })).toBe(6)
-  expect(tierOf('claude-sonnet-5-5')).toBe('M')
+  expect(tierOf('claude-sonnet-5-6')).toBe('M')
   expect(mmss(60 * 60_000)).toBe('60:00')
   expect(mmss(61_500)).toBe('1:02')
 })
@@ -79,7 +79,7 @@ test('summaryPrompt keeps the tail when long', () => {
 })
 
 test('bandText states', () => {
-  const base = { off: false, paused: false, routing: false, model: 'claude-sonnet-5-5', effort: 'medium', warmLeftMs: 38 * 60_000 + 10_000, C: 80_000 }
+  const base = { off: false, paused: false, routing: false, model: 'claude-sonnet-5-6', effort: 'medium', warmLeftMs: 38 * 60_000 + 10_000, C: 80_000 }
   expect(bandText(base).text).toBe('Sonnet · med · cache warm 38:10 · 80k')
   expect(bandText(base).short).toBe('Sonnet·med')
   // The footer already names the plugin: no status text repeats "arne".
