@@ -5,7 +5,8 @@ import { JEV_MODEL, JEV_URL, LAYA_URL, parseVerdict, SYSTEM, SYSTEM_ONE_TIMEOUT_
 import { bandText, CACHE_TTL, clampEffort, clampTier, coldAdvice, contextOf, costCompact, costContinue, dollars, EFFORT_LABEL, EFFORT_LABEL_SHORT, EFFORT_RANK, fillOf, fitRest, fitTier, midTask, mmss, nextTtl, overTurns, paysOffAfter, plainReason, planSwitch, shortModel, summaryPrompt, tierOf, PRICE, OUT, READ } from './econ'
 import type { BandState, Row as CostRow } from './econ'
 import { briefOf, FAILURE_SYSTEM, parseFailure, RESCUE_ENV, RESCUE_TIMEOUT_MS, rescueArgv, rescueModel } from './rescue'
-import { MODEL, failedAttempt, route } from './route'
+import { cheaper, nearLimit, promptType } from './kind'
+import { MODEL, RETRY, failedAttempt, route } from './route'
 import { VERSION } from './version'
 import type { Backend, Decision, Tier } from './route'
 import { parseUsage, periodStart, PERIODS, savedText, summarize, usageRow } from './stats'
@@ -94,6 +95,8 @@ const countSpawn = ($: any, k: keyof SubCount) => update($, subCount, (c: SubCou
 const statsData = atom({ plugin: 'arne', key: 'stats' } as const, null)
 // The person's prompt behind the running turn (only such a turn is ever rescued), and this session's rescues.
 const asking = atom({ plugin: 'arne', key: 'asking' } as const, null)
+// The last prompt the judge read as a task of its own, and its pick: what a later failure is logged against.
+const task = atom({ plugin: 'arne', key: 'task' } as const, null)
 const rescueCount = atom({ plugin: 'arne', key: 'rescueCount' } as const, 0)
 // What the band's panel shows: its main rows, Settings or Stats. In the app a Pane lost the first press
 // of every button, so Settings and Stats moved into the band, whose buttons answer at once.
@@ -221,6 +224,24 @@ ${r.text}
   }
 }
 
+// --- The failure log ---
+// One row per failure that moved to a smarter model, in the cases format bench/router reads (id, split,
+// prompt, label), so the file replays through the judge as it is. `label` is the tier it moved to: a guess
+// at what the job needed, not proof. Local only, like decisions.jsonl.
+const ESCALATIONS_FILE = '.claude/arne/escalations.jsonl'
+type Judged = { tier: Tier; effort: string; reason: string; source: string }
+async function logFailure($: any, f: { kind: 'retry' | 'rescue'; prompt: string; judged?: Judged; ran: Tier; to: Tier; why: string }) {
+  try {
+    const at: number = await $.clock.now()
+    const file = await homePath($, ESCALATIONS_FILE)
+    const old: string = await $.fs.read(file).catch(() => '')
+    const row = { id: `${at}-${f.kind}`, split: 'test', at, ...f, prompt: f.prompt.slice(0, 4000), type: promptType(f.prompt), label: f.to }
+    await $.fs.write(file, old + JSON.stringify(row) + '\n')
+  } catch {
+    // no row this time
+  }
+}
+
 // --- Rescue ---
 const RESCUE_FILE = 'arne-rescue.md'
 const inRescue = async ($: any) => (await Promise.resolve($.env.get('ARNE_RESCUE')).catch(() => undefined)) === '1'
@@ -256,6 +277,8 @@ async function rescueIfFailed($: any, request: string, tier: Tier, reason: strin
       why = r.isAnswered ? parseFailure(r.text) : undefined
     }
     if (!why) return
+    const real: { text: string; judged: Judged } | null = await read($, task)
+    await logFailure($, { kind: 'rescue', prompt: real?.text ?? request, judged: real?.judged, ran: tier, to: rescueModel(tier).tier, why })
     const used = await read($, rescueCount)
     if (used >= live.rescueMax) return void $.ui.toast(`arne: that turn looks failed, but this chat is at its limit of ${live.rescueMax} rescue sessions.`)
     await update($, rescueCount, n => n + 1)
@@ -399,6 +422,8 @@ type Live = {
   handoff: string // newchat: copy the summary and ask for a new chat; clear: /clear this chat and send it
   rescue: 'look' | 'fix' | 'off' // a second session when a turn fails: read-only, may edit, or none
   rescueMax: number // the most of them in one session
+  notes: boolean // a line in the chat for each prompt: the model and why
+  weeklyCheapAt: number // percent of the seven-day limit from which arne routes a step cheaper
 }
 const DEFAULTS: Live = {
   auto: true,
@@ -416,6 +441,8 @@ const DEFAULTS: Live = {
   handoff: 'newchat',
   rescue: 'look',
   rescueMax: 3,
+  notes: true,
+  weeklyCheapAt: 80,
 }
 // 17y: Subagents was On/Off before it became a ceiling; On reads as Sonnet, Off as off. Auto is no ceiling (Opus).
 const subCeiling = (v: unknown) => (v === false || v === 'off' ? 'off' : v === 'auto' || TIER_OF[String(v)] ? String(v) : v === true ? 'sonnet' : 'auto')
@@ -712,6 +739,12 @@ function backendsOf($: any, backend: string, card = ''): Backend[] {
   return backend === 'laya' ? [laya, haiku] : backend === 'jev' ? [jev, haiku] : backend === 'haiku' ? [haiku] : []
 }
 
+// A failed attempt ran on the chat's model, which a warm cache may have held above the pick: go up from there.
+async function ranAs($: any, d: Decision | undefined): Promise<Decision | undefined> {
+  const { chat } = await chatTier($)
+  return d && chat && RANK[chat] > RANK[d.tier] ? { ...d, tier: chat } : d
+}
+
 // The main loop's decision for one prompt, inside the floor and ceiling (pins included).
 async function decideMain($: any, text: string): Promise<Decision | undefined> {
   const s = await settings($)
@@ -741,8 +774,14 @@ async function decideMain($: any, text: string): Promise<Decision | undefined> {
     const retry = failed && prev && failures < live.attempts
     let r = retry
       ? ({ ...prev, reason: `attempt ${failures + 1} of ${live.attempts} at this tier`, source: 'prev' } as Decision)
-      : await route(text, { prev, failed, paused: await read($, isPaused), backends: backendsOf($, s.backend, card) })
+      : await route(text, { prev: failed ? await ranAs($, prev) : prev, failed, paused: await read($, isPaused), backends: backendsOf($, s.backend, card) })
     if (!r) return undefined
+    // Near the weekly limit a new task goes a step cheaper. A failure still moves up, and a follow-up keeps its pick.
+    if (r.source !== 'escalate' && r.source !== 'prev') {
+      const usage: any = await $.session.usage().catch(() => undefined)
+      const used = nearLimit(usage?.rateLimits, live.weeklyCheapAt)
+      if (used !== undefined) r = { ...cheaper(r, promptType(text)), reason: `${r.reason}; weekly limit ${Math.round(used)}% used` }
+    }
     if (r.source === 'escalate') {
       hold = { tier: r.tier, left: HOLD_TURNS }
       failures = 0
@@ -1074,7 +1113,7 @@ export const register: Register = (on, options) => {
     await update($, subCount, () => null)
     await $.command.register({
       name: 'arne',
-      description: 'Auto model and effort routing: on, off, pin, unpin, handoff, rescue, subagents, why, log, stats, backend, debug',
+      description: 'Auto model and effort routing: on, off, pin, unpin, handoff, rescue, notes, subagents, why, log, stats, backend, debug',
     })
     const eff = await effortlessOn($)
     await update($, effortless, () => eff)
@@ -1186,6 +1225,7 @@ export const register: Register = (on, options) => {
     if ((await modeOf($)) !== 'on') return next(e)
     if (e.origin.kind !== 'bridge' && !(await read($, held)) && (await coldOffer($, await $.clock.now()))) {
       await update($, held, () => e.text)
+      if (live.notes) $.ui.log('arne: holding your message, the cache is cold. Pick an option above the prompt.')
       return { drop: 'arne is holding your message: the cache is cold. Pick Summarize, then send or Send as is above the prompt.' }
     }
     await update($, routing, () => true)
@@ -1257,6 +1297,12 @@ export const register: Register = (on, options) => {
           text: live.subagents === 'off' ? 'arne leaves subagents on the model they ask for.' : live.subagents === 'auto' ? "arne picks each subagent's model, no ceiling." : `arne routes subagents, ${shortModel(MODEL[TIER_OF[live.subagents] ?? 'M'])} at most.`,
         }
       }
+      case 'notes': {
+        const v = rest[0]
+        if (v !== 'on' && v !== 'off') return { text: 'Usage: /arne notes on|off' }
+        await setOption($, 'notes', v === 'on')
+        return { text: `arne: notes ${live.notes ? 'on' : 'off'}.` }
+      }
       case 'rescue': {
         const v = rest[0]
         if (v !== 'look' && v !== 'fix' && v !== 'off') return { text: 'Usage: /arne rescue look|fix|off' }
@@ -1303,7 +1349,7 @@ export const register: Register = (on, options) => {
         const mode = await modeOf($)
         const state = mode === 'paused' ? 'paused (you picked a model; /arne on resumes)' : mode
         return {
-          text: `arne ${state}, backend ${s.backend}${s.pin ? `, pinned ${[s.pin.tier && TIER_NAME_OF[s.pin.tier], s.pin.effort].filter(Boolean).join(' · ')}` : ''}. Subcommands: on, off, pin, unpin, handoff, rescue, subagents, why, log, stats, backend, debug.`,
+          text: `arne ${state}, backend ${s.backend}${s.pin ? `, pinned ${[s.pin.tier && TIER_NAME_OF[s.pin.tier], s.pin.effort].filter(Boolean).join(' · ')}` : ''}. Subcommands: on, off, pin, unpin, handoff, rescue, notes, subagents, why, log, stats, backend, debug.`,
         }
       }
     }
@@ -1412,7 +1458,7 @@ export const register: Register = (on, options) => {
       if (expected === null) await update($, expectedAtom, () => model)
       await update($, sessionModel, () => model)
       const byPerson = typedByPerson.delete(e.text)
-      await update($, asking, () => (byPerson ? { turnId: e.turnId, text: e.text } : null))
+      const before: { ran?: Tier } | null = await read($, asking)
 
       // Planned at prompt.submit for a typed prompt; anything else (a notification, a prompt typed
       // mid-turn) is decided here and stays on the chat's model.
@@ -1428,6 +1474,23 @@ export const register: Register = (on, options) => {
       const waitFor = plan && plan.decided.tier !== plan.run.tier ? MODEL[plan.decided.tier] : undefined
       if (plan?.chat && plan.run.tier !== plan.chat) arneSwitched = true
       await update($, currentAtom, () => current ?? null)
+      await update($, asking, () => (byPerson ? { turnId: e.turnId, text: e.text, ran: current?.tier } : null))
+      if (byPerson && plan && current) {
+        const { tier, effort, reason, source } = plan.decided
+        const last: { text: string; judged: Judged } | null = await read($, task)
+        if (source === 'escalate' && last) {
+          const why = RETRY.test(e.text) ? `the person said: ${e.text.slice(0, 200)}` : 'the same tool error twice'
+          await logFailure($, { kind: 'retry', prompt: last.text, judged: last.judged, ran: before?.ran ?? last.judged.tier, to: current.tier, why })
+        } else if (source !== 'prev' && source !== 'escalate') {
+          await update($, task, () => ({ text: e.text.slice(0, 4000), judged: { tier, effort, reason, source } }))
+        }
+        // A line in the chat, which a phone shows too (the band does not): never sent to the model.
+        if (live.notes) {
+          const held = waitFor ? ` (${shortModel(waitFor)} fits; staying while the cache is warm)` : ''
+          const how = current.tier === 'S' ? shortModel(MODEL.S) : `${shortModel(MODEL[current.tier])} · ${current.effort}`
+          $.ui.log(`arne: ${how}, ${plainReason(reason)}${held}`)
+        }
+      }
       $.ui.status(statusOf(await modeOf($), model))
       if (current) {
         const row: Row = {

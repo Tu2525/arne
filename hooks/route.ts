@@ -1,3 +1,5 @@
+import { promptType } from './kind'
+
 export type Tier = 'S' | 'M' | 'L'
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 export type Verdict = { tier: Tier; effort: Effort; reason: string }
@@ -88,11 +90,16 @@ export async function route(text: string, ctx: Ctx = {}): Promise<Decision | und
   // A subagent's brief is a new task every time, so it never just continues the last turn (17x).
   if (!ctx.agentType && ctx.prev && keep(text)) return { ...ctx.prev, reason: 'continuation', source: 'prev' }
 
+  // A search type's Haiku default is for quick lookups: a security search, or one the judge reads as more
+  // than a step, runs on Sonnet.
+  const risky = prior?.tier === 'S' && promptType(text) === 'security'
   for (const b of ctx.backends ?? []) {
     const v = await b.ask(text).catch(() => undefined)
-    if (v) return prior && v.tier !== 'L' ? { ...prior, source: 'prior' } : { ...v, source: b.name }
+    if (!v) continue
+    if (!prior || v.tier === 'L' || (prior.tier === 'S' && v.tier === 'M')) return { ...v, source: b.name }
+    return risky ? { ...v, tier: 'M', source: b.name } : { ...prior, source: 'prior' }
   }
-  if (prior) return { ...prior, source: 'prior' }
+  if (prior) return risky ? { ...prior, tier: 'M', effort: 'medium', source: 'prior' } : { ...prior, source: 'prior' }
   if (ctx.prev) return { ...ctx.prev, source: 'prev' }
   return { ...DEFAULT, source: 'default' }
 }
