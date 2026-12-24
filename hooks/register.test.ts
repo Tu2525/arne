@@ -48,6 +48,7 @@ function engine(on: any, start = 'claude-opus-5-5') {
     if (e.command === 'model') s.model = e.args
     return { text: 'ok' }
   })
+  on('turn.start', (_$: unknown, x: { turnId: string }) => ({ turnId: x.turnId }))
   on('turn.step', async function* (_$: unknown, e: { model: string; turnId: string; index: number; effort?: string }) {
     s.sent.push(e.model)
     s.efforts.push(e.effort)
@@ -66,26 +67,110 @@ async function pick($: any, row: string, value: string) {
 }
 
 const typed = (text: string) => ({ text, wait: false, origin: { kind: 'composer' as const } })
+const remote = (text: string) => ({ text, wait: false, origin: { kind: 'bridge' as const } })
 
-test('a model move runs the real /model first, then sends the prompt exactly once (17c)', async ($: any, on: any) => {
-  const { s, clock } = engine(on)
-  on('model.complete', () => ({ value: { text: '{"tier":"S","effort":"low","reason":"a lookup"}', isAnswered: true } }))
-  // The judge picks Haiku; the chat is on Opus with no warm cache: a boundary.
-  const r = await $.prompt.submit(typed('what is a mutex'))
-  expect('drop' in r && r.drop !== undefined).toBe(true)
+// One whole turn as the app runs it: the prompt enters, the turn starts, one request goes out on the
+// session's model. `model` is what that request really named.
+let turns = 0
+async function turn($: any, s: any, clock: any, text: string, prompt: (text: string) => any = typed) {
+  const turnId = `turn-${++turns}`
+  const r = await $.prompt.submit(prompt(text))
   await clock.settle()
-  expect(s.ran).toEqual(['/model claude-haiku-5-5'])
-  expect(s.entered).toEqual(['what is a mutex'])
-
-  // arne's own switch, as the app reports it, does not pause arne.
-  await $.classic.PostModelSwitch({ from_model: 'claude-opus-5-5', to_model: 'claude-haiku-5-5', requested_model: 'claude-haiku-5-5', source: 'command' })
-  expect((await $.command.run({ command: 'arne', args: '' })).text).toContain('arne on')
-
-  // The main-loop request keeps the session's model: no silent rewrite.
-  for await (const _ of $.turn.step({ turnId: 't1', index: 0, model: s.model, effort: 'medium', messageCount: 1 })) {
+  await $.turn.start({ text, turnId })
+  await request($, s, turnId)
+  return { dropped: 'drop' in r && r.drop !== undefined, model: s.sent.at(-1) }
+}
+async function request($: any, s: any, turnId: string, model = s.model) {
+  for await (const _ of $.turn.step({ turnId, index: 0, model, effort: 'medium', messageCount: 1 })) {
     // drain
   }
-  expect(s.sent).toEqual(['claude-haiku-5-5'])
+}
+const judge = (on: any, tier: () => string) =>
+  on('model.complete', () => ({ value: { text: `{"tier":"${tier()}","effort":"medium","reason":"x"}`, isAnswered: true } }))
+
+test('a model move goes on the request itself: nothing dropped, resent or typed', async ($: any, on: any) => {
+  const { s, clock } = engine(on)
+  judge(on, () => 'S')
+  const r = await turn($, s, clock, 'what is a mutex')
+  expect(r).toEqual({ dropped: false, model: 'claude-haiku-5-5' })
+  expect(s.entered).toEqual(['what is a mutex'])
+  expect(s.ran).toEqual([])
+  // Haiku takes no effort setting.
+  expect(s.efforts.at(-1)).toBe(undefined)
+})
+
+test('a chat that starts on Haiku moves up on a warm cache; a move down still waits for the cache', async ($: any, on: any) => {
+  const { s, clock } = engine(on, 'claude-haiku-5-5')
+  let tier = 'S'
+  judge(on, () => tier)
+  s.usage = { input_tokens: 80_000 }
+  expect((await turn($, s, clock, 'what is a mutex')).model).toBe('claude-haiku-5-5')
+  tier = 'M'
+  expect((await turn($, s, clock, 'refactor the parser')).model).toBe('claude-sonnet-5-5')
+  // Six minutes on, Haiku's cache is cold and Sonnet's was just read: moving back would re-read the chat.
+  await clock.advance(6 * 60_000)
+  await request($, s, 't0', 'claude-sonnet-5-5')
+  tier = 'S'
+  expect((await turn($, s, clock, 'what is a semaphore')).model).toBe('claude-sonnet-5-5')
+  // Cold again: the move down is free of a re-read worth keeping.
+  await clock.advance(2 * 60 * 60_000)
+  s.usage = null
+  await $.config.set({ key: 'arne.coldTokens', value: 200_000 })
+  expect((await turn($, s, clock, 'what is a deadlock')).model).toBe('claude-haiku-5-5')
+})
+
+test('a turn arne did not see typed stays on the model the chat moved to', async ($: any, on: any) => {
+  const { s, clock } = engine(on)
+  judge(on, () => 'M')
+  expect((await turn($, s, clock, 'refactor the parser')).model).toBe('claude-sonnet-5-5')
+  // A background task's notification: no prompt.submit of the person's, so it must not fall back to Opus.
+  await $.turn.start({ text: 'task finished', turnId: 'n1' })
+  await request($, s, 'n1')
+  expect(s.sent.at(-1)).toBe('claude-sonnet-5-5')
+  // A model the engine put on a request itself (a fallback) is not overwritten.
+  await request($, s, 'n1', 'claude-haiku-5-5')
+  expect(s.sent.at(-1)).toBe('claude-haiku-5-5')
+})
+
+test('/model back to the session model, after arne moved the requests, pauses arne', async ($: any, on: any) => {
+  const { s, clock } = engine(on)
+  judge(on, () => 'M')
+  await turn($, s, clock, 'refactor the parser')
+  await $.classic.PostModelSwitch({ from_model: 'claude-opus-5-5', to_model: 'claude-opus-5-5', requested_model: 'opus', source: 'command' })
+  expect((await $.command.run({ command: 'arne', args: '' })).text).toContain('arne paused')
+  expect((await turn($, s, clock, 'refactor the lexer')).model).toBe('claude-opus-5-5')
+})
+
+test('a subagent is capped at the model the main turn runs on, not the session model', async ($: any, on: any) => {
+  const { s, clock } = engine(on, 'claude-haiku-5-5')
+  judge(on, () => 'M')
+  on('agent.spawn', (_$: unknown, e: any) => ({ model: e.model ?? e.parentModel, agentId: `a-${e.tool_use_id}` }))
+  expect((await turn($, s, clock, 'refactor the parser')).model).toBe('claude-sonnet-5-5')
+  const r = await $.agent.spawn({ tool_use_id: 't1', prompt: 'refactor the lexer', description: 'lexer', subagentType: 'general-purpose', parentModel: 'claude-haiku-5-5', background: false, fork: false })
+  expect(r.model).toBe('claude-sonnet-5-5')
+})
+
+test('a fork follows the model the main turn runs on: it shares that cache', async ($: any, on: any) => {
+  const { s, clock } = engine(on)
+  judge(on, () => 'M')
+  on('agent.spawn', (_$: unknown, e: any) => ({ model: e.model ?? e.parentModel, agentId: `a-${e.tool_use_id}` }))
+  await turn($, s, clock, 'refactor the parser')
+  await $.agent.spawn({ tool_use_id: 'f1', prompt: 'carry on', description: 'fork', subagentType: 'general-purpose', parentModel: 'claude-opus-5-5', background: false, fork: true })
+  for await (const _ of $.turn.step({ turnId: 'p1', agentId: 'a-f1', index: 0, model: 'claude-opus-5-5', effort: 'high', messageCount: 1 })) {
+    // drain
+  }
+  expect(s.sent.at(-1)).toBe('claude-sonnet-5-5')
+})
+
+test('a remote prompt on a cold, big chat is never held, and runs on the judged model', async ($: any, on: any) => {
+  const { s, clock } = engine(on)
+  judge(on, () => 'S')
+  s.usage = { input_tokens: 50_000 }
+  await request($, s, 't0')
+  await clock.advance(2 * 60 * 60_000)
+  expect(await turn($, s, clock, 'what is a mutex', remote)).toEqual({ dropped: false, model: 'claude-haiku-5-5' })
+  expect(s.entered).toEqual(['what is a mutex'])
+  expect(s.ran).toEqual([])
 })
 
 test('an effort change is silent: no /effort typed, the prompt is not dropped (17c)', async ($: any, on: any) => {
@@ -122,8 +207,11 @@ test('a cold, big chat holds the prompt; Send as is sends it once, however often
   await $.ui.press({ plugin: 'arne', key: 'send-anyway' }).catch(() => undefined) // gone, or a no-op
   await settle()
   expect(s.entered).toEqual(['what is a mutex'])
-  // Released on a cold chat, it is a cache boundary: the real /model moved before it went.
-  expect(s.ran).toEqual(['/model claude-haiku-5-5'])
+  // Released on a cold chat, it is a cache boundary: the request goes out on the judged model.
+  await $.turn.start({ text: 'what is a mutex', turnId: 't1' })
+  await request($, s, 't1')
+  expect(s.sent.at(-1)).toBe('claude-haiku-5-5')
+  expect(s.ran).toEqual([])
 })
 
 test('a model the person picks pauses arne, and every surface says so (17d)', async ($: any, on: any) => {
@@ -311,7 +399,6 @@ async function stickyOpus($: any, on: any) {
       ? { value: { text: 'GOAL: the parser', isAnswered: true } }
       : { value: { text: '{"tier":"M","effort":"medium","reason":"x"}', isAnswered: true } },
   )
-  on('turn.start', (_$: unknown, x: { turnId: string }) => ({ turnId: x.turnId }))
   e.s.usage = { input_tokens: 10, output_tokens: 10, cache_read_input_tokens: 150_000, cache_creation_input_tokens: 0 }
   for await (const _ of $.turn.step({ turnId: 'w0', index: 0, model: e.s.model, effort: 'high', messageCount: 1 })) {
     // drain
@@ -366,7 +453,6 @@ test('/arne handoff haiku writes the summary to the clipboard and file, and leav
 test('the resting line is the model and effort, then the reason: no "auto ·", no "(routed)"; a pin says pinned', async ($: any, on: any) => {
   const { s, clock } = engine(on)
   on('model.complete', () => ({ value: { text: '{"tier":"S","effort":"low","reason":"a lookup"}', isAnswered: true } }))
-  on('turn.start', (_$: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
   await $.prompt.submit(typed('what is a mutex'))
   for (let i = 0; i < 3; i++) await clock.settle()
   await $.turn.start({ text: 'what is a mutex', turnId: 'r1' })
@@ -388,7 +474,6 @@ test('a model pin from the app menu pins both parts: no judge, the effort the ap
   const { s, clock } = engine(on)
   let judged = 0
   on('model.complete', () => (judged++, { value: { text: '{"tier":"S","effort":"low","reason":"x"}', isAnswered: true } }))
-  on('turn.start', (_$: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
   await $.classic.PostModelSwitch({ from_model: 'claude-sonnet-5-5', to_model: 'claude-opus-5-5', requested_model: 'claude-opus-5-5', source: 'sdk' })
   for (let i = 0; i < 3; i++) await clock.settle()
   s.ran.length = 0
@@ -1032,7 +1117,6 @@ test('Settings fits the band: side by side from 90 columns in at most 12 rows, s
 
 test('the panel: the why sentence, then one footnote with the last turn\'s cost; Settings, Stats and Handoff… left, Turn off right', async ($: any, on: any) => {
   const { s, clock } = engine(on, 'claude-sonnet-5-5')
-  on('turn.start', (_$: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
   on('model.complete', () => ({ value: { text: '{"tier":"M","effort":"medium","reason":"a multi-file edit"}', isAnswered: true } }))
   await $.prompt.submit(typed('refactor the helpers in this module please'))
   for (let i = 0; i < 3; i++) await clock.settle()
@@ -1061,50 +1145,241 @@ test('subagents are routed under a Sonnet ceiling by default', async ($: any, on
 
 test('a model gets three failed attempts before the retry moves one model up, and the next prompts stay there for two turns', async ($: any, on: any) => {
   const { s, clock } = engine(on, 'claude-haiku-5-5')
-  on('model.complete', () => ({ value: { text: '{"tier":"S","effort":"low","reason":"small script"}', isAnswered: true } }))
+  judge(on, () => 'S')
   await $.config.set({ key: 'arne.attempts', value: 3 })
-  const send = async (text: string) => {
-    await $.prompt.submit(typed(text))
-    await clock.settle()
-  }
-  await send('write a script that counts the tests')
-  expect(s.ran).toEqual([])
-  await send('it says 199, that is wrong, try again')
-  await send('still 199, that is wrong, try again')
-  expect(s.ran).toEqual([])
-  await send('still wrong, try again')
-  expect(s.ran).toEqual(['/model claude-sonnet-5-5'])
-  await $.classic.PostModelSwitch({ from_model: 'claude-haiku-5-5', to_model: 'claude-sonnet-5-5', requested_model: 'claude-sonnet-5-5', source: 'command' })
+  const send = async (text: string) => (await turn($, s, clock, text)).model
+  expect(await send('write a script that counts the tests')).toBe('claude-haiku-5-5')
+  expect(await send('it says 199, that is wrong, try again')).toBe('claude-haiku-5-5')
+  expect(await send('still 199, that is wrong, try again')).toBe('claude-haiku-5-5')
+  expect(await send('still wrong, try again')).toBe('claude-sonnet-5-5')
   // The judge says Haiku again, but the hold keeps Sonnet for two prompts.
-  await send('write a script for the other test file')
-  await send('write a script for the third test file')
-  expect(s.ran).toEqual(['/model claude-sonnet-5-5'])
-  await send('write a script for the last test file')
-  expect(s.ran.at(-1)).toBe('/model claude-haiku-5-5')
+  expect(await send('write a script for the other test file')).toBe('claude-sonnet-5-5')
+  expect(await send('write a script for the third test file')).toBe('claude-sonnet-5-5')
+  // After the hold, the move down waits for the warm cache like any other (no usage here, so nothing is warm).
+  expect(await send('write a script for the last test file')).toBe('claude-haiku-5-5')
 })
 
 test('the judge never picks Opus, but a failed attempt on Sonnet goes up to it', async ($: any, on: any) => {
   const { s, clock } = engine(on, 'claude-sonnet-5-5')
-  on('model.complete', () => ({ value: { text: '{"tier":"L","effort":"high","reason":"a design"}', isAnswered: true } }))
+  judge(on, () => 'L')
   await $.config.set({ key: 'arne.attempts', value: 3 })
-  const send = async (text: string) => {
-    await $.prompt.submit(typed(text))
-    await clock.settle()
-  }
-  await send('design the cache layer for this service')
-  expect(s.ran).toEqual([])
-  for (const t of ['it says 199, that is wrong, try again', 'still 199, that is wrong, try again']) await send(t)
-  expect(s.ran).toEqual([])
-  await send('still wrong, try again')
-  expect(s.ran).toEqual(['/model claude-opus-5-5'])
+  const send = async (text: string) => (await turn($, s, clock, text)).model
+  expect(await send('design the cache layer for this service')).toBe('claude-sonnet-5-5')
+  for (const t of ['it says 199, that is wrong, try again', 'still 199, that is wrong, try again']) expect(await send(t)).toBe('claude-sonnet-5-5')
+  expect(await send('still wrong, try again')).toBe('claude-opus-5-5')
 })
 
 test('the same retry words typed again still count as another failed attempt', async ($: any, on: any) => {
   const { s, clock } = engine(on, 'claude-sonnet-5-5')
-  on('model.complete', () => ({ value: { text: '{"tier":"M","effort":"medium","reason":"a script"}', isAnswered: true } }))
-  for (const t of ['write a script that counts the tests', 'try again', 'try again', 'try again']) {
-    await $.prompt.submit(typed(t))
-    await clock.settle()
+  judge(on, () => 'M')
+  const got: string[] = []
+  for (const t of ['write a script that counts the tests', 'try again', 'try again', 'try again']) got.push((await turn($, s, clock, t)).model)
+  expect(got).toEqual(['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-opus-5-5', 'claude-opus-5-5'])
+})
+
+test('the compaction summary and the handoff say the messages are the person\'s and arne only routes', async ($: any, on: any) => {
+  const { s, clock } = engine(on)
+  let copied = ''
+  on('model.complete', () => ({ value: { text: 'GOAL: the parser', isAnswered: true } }))
+  on('session.messages', () => ({ value: [{ role: 'user', text: 'build the parser', toolUses: [] }] }))
+  on('session.compact', (_$: unknown, e: { messages: unknown[] }) => ({ messages: e.messages }))
+  on('ui.copy', (_$: unknown, e: { text: string }) => ((copied = e.text), { value: { isCopied: true } }))
+  on('fs.write', () => ({ value: undefined }))
+  const messages = ['a', 'b', 'c', 'd'].map(text => ({ role: 'user', text, toolUses: [] }))
+  const r = await $.session.compact({ trigger: 'manual', messages })
+  await $.command.run({ command: 'arne', args: 'handoff' })
+  for (let i = 0; i < 3; i++) await clock.settle()
+  for (const text of [r.messages[0].text, copied]) {
+    expect(text).toContain('are the user\'s own')
+    expect(text).toContain('arne only picks the model')
+    expect(text).not.toContain('for arne')
   }
-  expect(s.ran).toEqual(['/model claude-opus-5-5'])
+})
+
+test('a request moved onto Haiku carries no effort, even where the effort is not arne\'s to set', async ($: any, on: any) => {
+  const { s, clock } = engine(on)
+  // A model-only pin keeps the app's effort; the session model has not followed it.
+  await $.classic.PostModelSwitch({ from_model: 'claude-opus-5-5', to_model: 'claude-haiku-5-5', requested_model: 'haiku', source: 'sdk' })
+  expect((await turn($, s, clock, 'what is a mutex')).model).toBe('claude-haiku-5-5')
+  expect(s.efforts.at(-1)).toBe(undefined)
+})
+
+// --- Rescue: a failed turn gets a second session on a smarter model ---
+
+function rescueKit(on: any, o: { failed?: boolean; env?: Record<string, string>; exitCode?: number } = {}) {
+  const e = engine(on, 'claude-sonnet-5-5')
+  const k = { ...e, checks: [] as string[], runs: [] as any[], disk: new Map<string, string>() }
+  on('env.get', (_$: unknown, x: { name: string }) => ({ value: x.name === 'HOME' ? '/home/t' : o.env?.[x.name] }))
+  on('fs.read', (_$: unknown, x: { path: string }) => ({ value: k.disk.get(x.path) ?? '' }))
+  on('fs.write', (_$: unknown, x: { path: string; text: string }) => (k.disk.set(x.path, x.text), { value: undefined }))
+  on('session.id', () => ({ value: 'chat-1' }))
+  on('session.messages', () => ({ value: [{ role: 'user', content: 'make the tests pass', text: 'make the tests pass', toolUses: [] }] }))
+  on('turn.complete', (_$: unknown, x: { answer: string }) => ({ text: x.answer }))
+  on('model.complete', (_$: unknown, x: { system: string; prompt: string }) => {
+    if (!x.system.startsWith('You check')) return { value: { text: '{"tier":"M","effort":"medium","reason":"x"}', isAnswered: true } }
+    k.checks.push(x.prompt)
+    return { value: { text: `{"failed":${o.failed ?? true},"why":"it gave up"}`, isAnswered: true } }
+  })
+  on('process.run', (_$: unknown, x: any) => {
+    k.runs.push(x)
+    const out = { result: 'The bug is in parse.ts line 3.', session_id: 'second-9', usage: { input_tokens: 9000, output_tokens: 500 } }
+    return { value: { exitCode: o.exitCode ?? 0, stdout: JSON.stringify(out), stderr: 'nope' } }
+  })
+  return k
+}
+// One typed turn, then the engine says how it ended.
+async function ends($: any, k: any, text: string, reason = 'answer') {
+  await turn($, k.s, k.clock, text)
+  await $.turn.complete({ turnId: `turn-${turns}`, reason, answer: 'I could not do it.', durationMs: 1, isAborted: reason === 'aborted' })
+  for (let i = 0; i < 5; i++) await k.clock.settle()
+}
+const after = (argv: string[], flag: string) => argv[argv.indexOf(flag) + 1]
+
+test('a turn that did not do the job runs a whole new session on a smarter model, and reports back in the chat', async ($: any, on: any) => {
+  const k = rescueKit(on)
+  await ends($, k, 'make the tests pass')
+  expect(k.checks.length).toBe(1)
+  expect(k.checks[0]).toContain('make the tests pass')
+  expect(k.checks[0]).toContain('I could not do it.')
+  expect(k.runs.length).toBe(1)
+  const run = k.runs[0]
+  expect(after(run.argv, '--model')).toBe('claude-opus-5-5')
+  expect(after(run.argv, '--tools')).toBe('Read,Grep,Glob')
+  expect(run.init.env.ARNE_RESCUE).toBe('1')
+  expect(run.init.stdin).toContain('make the tests pass')
+  expect(run.init.stdin).toContain('it gave up')
+  // The report is a turn in this chat (a remote client sees it), a file, and a toast.
+  expect(k.s.entered.at(-1)).toContain('The bug is in parse.ts line 3.')
+  expect(k.s.entered.at(-1)).toContain('second-9')
+  expect([...k.disk.entries()].find(([p]) => p.endsWith('arne-rescue.md'))?.[1]).toContain('parse.ts')
+  expect(k.s.toasts.join(' ')).toContain('Opus')
+  // Its cost counts in Stats as arne's own.
+  expect([...k.disk.values()].join('')).toContain('"kind":"rescue"')
+})
+
+test('a turn that did the job, one the person stopped and a refusal start nothing; an API error needs no check', async ($: any, on: any) => {
+  const k = rescueKit(on, { failed: false })
+  await ends($, k, 'make the tests pass')
+  expect(k.runs.length).toBe(0)
+  const checked = k.checks.length
+  await ends($, k, 'make the tests pass now', 'aborted')
+  await ends($, k, 'make the tests pass today', 'refusal')
+  expect(k.checks.length).toBe(checked)
+  expect(k.runs.length).toBe(0)
+  await ends($, k, 'make the tests pass again', 'error')
+  expect(k.checks.length).toBe(checked)
+  expect(k.runs.length).toBe(1)
+})
+
+test('rescues are capped per chat, and only a prompt of the person\'s is ever rescued', async ($: any, on: any) => {
+  const k = rescueKit(on)
+  await $.config.set({ key: 'arne.rescueMax', value: 2 })
+  // arne's own report turn, or a notification: no prompt of the person's.
+  await $.turn.start({ text: 'task finished', turnId: 'n1' })
+  await $.turn.complete({ turnId: 'n1', reason: 'answer', answer: 'no', durationMs: 1, isAborted: false })
+  for (let i = 0; i < 5; i++) await k.clock.settle()
+  expect(k.runs.length).toBe(0)
+  for (const t of ['fix the build', 'fix the lint', 'fix the docs']) await ends($, k, t)
+  expect(k.runs.length).toBe(2)
+  expect(k.s.toasts.join(' ')).toContain('limit of 2')
+})
+
+test('Rescue off starts nothing; fix lets the second session edit', async ($: any, on: any) => {
+  const k = rescueKit(on)
+  expect((await $.command.run({ command: 'arne', args: 'rescue off' })).text).toContain('off')
+  await ends($, k, 'make the tests pass')
+  expect([k.checks.length, k.runs.length]).toEqual([0, 0])
+  await $.command.run({ command: 'arne', args: 'rescue fix' })
+  await ends($, k, 'make the tests pass please')
+  expect(after(k.runs[0].argv, '--permission-mode')).toBe('acceptEdits')
+})
+
+test('inside a rescue session arne does nothing, so a rescue never starts another', async ($: any, on: any) => {
+  const k = rescueKit(on, { env: { ARNE_RESCUE: '1' } })
+  await ends($, k, 'make the tests pass', 'error')
+  expect(k.runs.length).toBe(0)
+  expect(k.s.sent.at(-1)).toBe('claude-sonnet-5-5')
+  expect([...k.disk.values()].join('')).not.toContain('"type":"usage"')
+})
+
+test('a rescue session that fails to run says so and sends nothing into the chat', async ($: any, on: any) => {
+  const k = rescueKit(on, { exitCode: 1 })
+  await ends($, k, 'make the tests pass')
+  expect(k.s.entered).toEqual(['make the tests pass'])
+  expect(k.s.toasts.join(' ')).toContain('did not finish')
+})
+
+// --- The note in the chat, the failure log and the weekly limit ---
+
+function logKit(on: any, start = 'claude-sonnet-5-5', verdict = () => ({ tier: 'M', effort: 'medium', reason: 'file delivery' })) {
+  const e = engine(on, start)
+  const k = { ...e, notes: [] as string[], disk: new Map<string, string>(), weekly: 0 }
+  on('ui.log', (_$: unknown, x: { text: string }) => (k.notes.push(x.text), { value: undefined }))
+  on('env.get', (_$: unknown, x: { name: string }) => ({ value: x.name === 'HOME' ? '/home/t' : undefined }))
+  on('fs.read', (_$: unknown, x: { path: string }) => ({ value: k.disk.get(x.path) ?? '' }))
+  on('fs.write', (_$: unknown, x: { path: string; text: string }) => (k.disk.set(x.path, x.text), { value: undefined }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: {}, rateLimits: [{ kind: 'seven_day', percentUsed: k.weekly }] } }))
+  on('model.complete', () => ({ value: { text: JSON.stringify(verdict()), isAnswered: true } }))
+  return k
+}
+const escalations = (k: any) =>
+  String([...k.disk.entries()].find(([p]: any) => p.endsWith('escalations.jsonl'))?.[1] ?? '').split('\n').filter(Boolean).map(l => JSON.parse(l))
+
+test('each prompt leaves a one-line note in the chat: the model and why, a hold, an escalation', async ($: any, on: any) => {
+  let v = { tier: 'M', effort: 'medium', reason: 'file delivery' }
+  const k = logKit(on, 'claude-sonnet-5-5', () => v)
+  await turn($, k.s, k.clock, 'send me the report files', remote)
+  expect(k.notes).toEqual(['arne: Sonnet · medium, file delivery'])
+  // A warm Sonnet chat keeps a lookup on Sonnet, and says so.
+  k.s.usage = { input_tokens: 80_000 }
+  await request($, k.s, 't0')
+  v = { tier: 'S', effort: 'low', reason: 'a lookup' }
+  await turn($, k.s, k.clock, 'what is a mutex', remote)
+  expect(k.notes.at(-1)).toBe('arne: Sonnet · low, a lookup (Haiku fits; staying while the cache is warm)')
+  await turn($, k.s, k.clock, 'try again', remote)
+  expect(k.notes.at(-1)).toBe('arne: Opus · medium, last attempt failed')
+  const n = k.notes.length
+  await $.turn.start({ text: 'task finished', turnId: 'n1' })
+  expect(k.notes.length).toBe(n)
+  expect((await $.command.run({ command: 'arne', args: 'notes off' })).text).toContain('off')
+  await turn($, k.s, k.clock, 'refactor the parser')
+  expect(k.notes.length).toBe(n)
+})
+
+test('a retry that moves up is logged with the failed request, what the judge picked and why, ready to replay', async ($: any, on: any) => {
+  const k = logKit(on, 'claude-sonnet-5-5', () => ({ tier: 'M', effort: 'medium', reason: 'convert files' }))
+  await turn($, k.s, k.clock, 'convert the notes to PDF')
+  await turn($, k.s, k.clock, 'that is wrong, try again')
+  const [row] = escalations(k)
+  expect(row).toEqual(expect.objectContaining({
+    kind: 'retry', split: 'test', prompt: 'convert the notes to PDF', type: 'conversion', ran: 'M', to: 'L', label: 'L',
+    judged: { tier: 'M', effort: 'medium', reason: 'convert files', source: 'haiku' },
+    why: 'the person said: that is wrong, try again',
+  }))
+  expect(typeof row.id).toBe('string')
+})
+
+test('a rescue is logged the same way', async ($: any, on: any) => {
+  const k = rescueKit(on)
+  await ends($, k, 'make the tests pass')
+  const [row] = escalations(k)
+  expect(row).toEqual(expect.objectContaining({ kind: 'rescue', prompt: 'make the tests pass', ran: 'M', to: 'L', why: 'it gave up' }))
+  expect(row.judged.tier).toBe('M')
+})
+
+test('near the weekly limit arne routes cheaper, keeps the Sonnet-first kinds, and still escalates a failure', async ($: any, on: any) => {
+  let v = { tier: 'M', effort: 'low', reason: 'small change' }
+  const k = logKit(on, 'claude-haiku-5-5', () => v)
+  k.weekly = 85
+  expect((await turn($, k.s, k.clock, 'add a flag to the script')).model).toBe('claude-haiku-5-5')
+  expect(k.notes.at(-1)).toContain('weekly limit 85% used')
+  expect((await turn($, k.s, k.clock, 'summarize the reports folder')).model).toBe('claude-sonnet-5-5')
+  v = { tier: 'M', effort: 'high', reason: 'a refactor' }
+  expect((await turn($, k.s, k.clock, 'refactor the parser')).model).toBe('claude-sonnet-5-5')
+  expect(k.s.efforts.at(-1)).toBe('medium')
+  expect((await turn($, k.s, k.clock, 'that is wrong, try again')).model).toBe('claude-opus-5-5')
+  // Under the threshold nothing is cheapened.
+  k.weekly = 50
+  v = { tier: 'M', effort: 'low', reason: 'small change' }
+  expect((await turn($, k.s, k.clock, 'add another flag to the other script')).model).toBe('claude-sonnet-5-5')
 })

@@ -1,3 +1,5 @@
+import { promptType } from './kind'
+
 export type Tier = 'S' | 'M' | 'L'
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 export type Verdict = { tier: Tier; effort: Effort; reason: string }
@@ -32,7 +34,7 @@ const CONTINUE = /^\W*(y|yes|ok|okay|continue|go on|go ahead|proceed|sure|ok do 
 // No keyword or length sends a prompt to a tier: the judge reads every new task, since a word is
 // a poor guess ("add a security note" is no Opus job) and a judge call costs far less than a wrong tier.
 const FOLLOW_MAX = 80
-const TASK = /\b(add|build|write|fix|implement|create|refactor|make|change|remove|delete|test|debug|explain|why|how|what|update|rename|move|review|design|plan|migrate|install|deploy|port|rewrite|find|search|list|show|check|run|look|read|summari[sz]e|compare|convert|generate|setup|set up|typo|format|security|architect\w*|race)\b/i
+const TASK = /\b(add|build|write|fix|implement|create|refactor|make|change|remove|delete|test|debug|explain|why|how|what|update|rename|move|review|design|plan|migrate|install|deploy|port|rewrite|find|search|list|show|check|run|look|read|summari[sz]e|compare|convert|generate|setup|set up|typo|format|send|attach|zip|export|download|summary|audit|secur\w*|architect\w*|race)\b/i
 
 const keep = (text: string) => text.trim() === '' || CONTINUE.test(text) || (text.trim().length < FOLLOW_MAX && !TASK.test(text))
 
@@ -88,11 +90,16 @@ export async function route(text: string, ctx: Ctx = {}): Promise<Decision | und
   // A subagent's brief is a new task every time, so it never just continues the last turn (17x).
   if (!ctx.agentType && ctx.prev && keep(text)) return { ...ctx.prev, reason: 'continuation', source: 'prev' }
 
+  // A search type's Haiku default is for quick lookups: a security search, or one the judge reads as more
+  // than a step, runs on Sonnet.
+  const risky = prior?.tier === 'S' && promptType(text) === 'security'
   for (const b of ctx.backends ?? []) {
     const v = await b.ask(text).catch(() => undefined)
-    if (v) return prior && v.tier !== 'L' ? { ...prior, source: 'prior' } : { ...v, source: b.name }
+    if (!v) continue
+    if (!prior || v.tier === 'L' || (prior.tier === 'S' && v.tier === 'M')) return { ...v, source: b.name }
+    return risky ? { ...v, tier: 'M', source: b.name } : { ...prior, source: 'prior' }
   }
-  if (prior) return { ...prior, source: 'prior' }
+  if (prior) return risky ? { ...prior, tier: 'M', effort: 'medium', source: 'prior' } : { ...prior, source: 'prior' }
   if (ctx.prev) return { ...ctx.prev, source: 'prev' }
   return { ...DEFAULT, source: 'default' }
 }

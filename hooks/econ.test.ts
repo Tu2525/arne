@@ -66,6 +66,13 @@ test('planSwitch: real /model moves only at a boundary', () => {
   expect(planSwitch({ ...base, decided: 'L', warmUntil: {} }).why).toBe('same')
 })
 
+test('planSwitch: a warm cache never blocks a move up', () => {
+  const base = { C: 80_000, now: 1000 }
+  expect(planSwitch({ ...base, decided: 'M', chat: 'S', warmUntil: { S: 5000 } })).toEqual({ tier: 'M', real: true, why: 'upgrade' })
+  expect(planSwitch({ ...base, decided: 'L', chat: 'M', warmUntil: { M: 5000 } })).toEqual({ tier: 'L', real: true, why: 'upgrade' })
+  expect(planSwitch({ ...base, decided: 'S', chat: 'M', warmUntil: { M: 5000 } }).why).toBe('sticky')
+})
+
 test('summaryPrompt keeps the tail when long', () => {
   expect(summaryPrompt([{ role: 'user', text: 'hi' }])).toBe('user: hi')
   expect(summaryPrompt([{ role: 'user', text: 'abcdef' }], 3)).toBe('def')

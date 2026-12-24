@@ -7,7 +7,7 @@ import type { Tier } from './route'
 export type UsageRow = {
   type: 'usage'
   at: number
-  kind: 'turn' | 'agent' | 'summary' | 'jev' // jev: one Jev judge call, its tokens only (17s)
+  kind: 'turn' | 'agent' | 'summary' | 'jev' | 'rescue' // rescue: a second session after a failed turn; jev: one Jev judge call, its tokens only (17s)
   model: string
   input: number
   read: number
@@ -69,6 +69,7 @@ export function summarize(rows: UsageRow[], since: number): Summary {
   const byTier = new Map<Tier, Line>(tiers.map(([t, label]) => [t, { label, count: 0, cost: 0 }]))
   const agents: Line = { label: 'Subagents', count: 0, cost: 0 }
   const extra: Line = { label: 'Switches and summaries', count: 0, cost: 0 }
+  const rescue: Line = { label: 'Rescue sessions', count: 0, cost: 0 }
   let spent = 0
   let opus = 0
   for (const r of picked) {
@@ -79,6 +80,12 @@ export function summarize(rows: UsageRow[], since: number): Summary {
       // A summary is arne's own spend: the default would not have made one.
       extra.count++
       extra.cost += cost
+      continue
+    }
+    if (r.kind === 'rescue') {
+      // arne's own spend too: without arne there is no second session.
+      rescue.count++
+      rescue.cost += cost
       continue
     }
     // The default stays on one model, so it never pays a switch's cache rewrite: its writes read as reads.
@@ -92,8 +99,8 @@ export function summarize(rows: UsageRow[], since: number): Summary {
     line.count++
     line.cost += cost - switchCost
   }
-  const lines = [...byTier.values(), agents, extra, jev].filter(l => l.count > 0)
-  return { spent, opus, lines, turns: picked.filter(r => r.kind !== 'summary').length }
+  const lines = [...byTier.values(), agents, extra, rescue, jev].filter(l => l.count > 0)
+  return { spent, opus, lines, turns: picked.filter(r => r.kind !== 'summary' && r.kind !== 'rescue').length }
 }
 
 /** "Saved $X" against a baseline, or "$X more" when arne cost more; with the percent of the baseline. */
