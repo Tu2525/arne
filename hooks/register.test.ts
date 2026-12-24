@@ -1308,3 +1308,78 @@ test('a rescue session that fails to run says so and sends nothing into the chat
   expect(k.s.entered).toEqual(['make the tests pass'])
   expect(k.s.toasts.join(' ')).toContain('did not finish')
 })
+
+// --- The note in the chat, the failure log and the weekly limit ---
+
+function logKit(on: any, start = 'claude-sonnet-5-5', verdict = () => ({ tier: 'M', effort: 'medium', reason: 'file delivery' })) {
+  const e = engine(on, start)
+  const k = { ...e, notes: [] as string[], disk: new Map<string, string>(), weekly: 0 }
+  on('ui.log', (_$: unknown, x: { text: string }) => (k.notes.push(x.text), { value: undefined }))
+  on('env.get', (_$: unknown, x: { name: string }) => ({ value: x.name === 'HOME' ? '/home/t' : undefined }))
+  on('fs.read', (_$: unknown, x: { path: string }) => ({ value: k.disk.get(x.path) ?? '' }))
+  on('fs.write', (_$: unknown, x: { path: string; text: string }) => (k.disk.set(x.path, x.text), { value: undefined }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: {}, rateLimits: [{ kind: 'seven_day', percentUsed: k.weekly }] } }))
+  on('model.complete', () => ({ value: { text: JSON.stringify(verdict()), isAnswered: true } }))
+  return k
+}
+const escalations = (k: any) =>
+  String([...k.disk.entries()].find(([p]: any) => p.endsWith('escalations.jsonl'))?.[1] ?? '').split('\n').filter(Boolean).map(l => JSON.parse(l))
+
+test('each prompt leaves a one-line note in the chat: the model and why, a hold, an escalation', async ($: any, on: any) => {
+  let v = { tier: 'M', effort: 'medium', reason: 'file delivery' }
+  const k = logKit(on, 'claude-sonnet-5-5', () => v)
+  await turn($, k.s, k.clock, 'send me the report files', remote)
+  expect(k.notes).toEqual(['arne: Sonnet · medium, file delivery'])
+  // A warm Sonnet chat keeps a lookup on Sonnet, and says so.
+  k.s.usage = { input_tokens: 80_000 }
+  await request($, k.s, 't0')
+  v = { tier: 'S', effort: 'low', reason: 'a lookup' }
+  await turn($, k.s, k.clock, 'what is a mutex', remote)
+  expect(k.notes.at(-1)).toBe('arne: Sonnet · low, a lookup (Haiku fits; staying while the cache is warm)')
+  await turn($, k.s, k.clock, 'try again', remote)
+  expect(k.notes.at(-1)).toBe('arne: Opus · medium, last attempt failed')
+  const n = k.notes.length
+  await $.turn.start({ text: 'task finished', turnId: 'n1' })
+  expect(k.notes.length).toBe(n)
+  expect((await $.command.run({ command: 'arne', args: 'notes off' })).text).toContain('off')
+  await turn($, k.s, k.clock, 'refactor the parser')
+  expect(k.notes.length).toBe(n)
+})
+
+test('a retry that moves up is logged with the failed request, what the judge picked and why, ready to replay', async ($: any, on: any) => {
+  const k = logKit(on, 'claude-sonnet-5-5', () => ({ tier: 'M', effort: 'medium', reason: 'convert files' }))
+  await turn($, k.s, k.clock, 'convert the notes to PDF')
+  await turn($, k.s, k.clock, 'that is wrong, try again')
+  const [row] = escalations(k)
+  expect(row).toEqual(expect.objectContaining({
+    kind: 'retry', split: 'test', prompt: 'convert the notes to PDF', type: 'conversion', ran: 'M', to: 'L', label: 'L',
+    judged: { tier: 'M', effort: 'medium', reason: 'convert files', source: 'haiku' },
+    why: 'the person said: that is wrong, try again',
+  }))
+  expect(typeof row.id).toBe('string')
+})
+
+test('a rescue is logged the same way', async ($: any, on: any) => {
+  const k = rescueKit(on)
+  await ends($, k, 'make the tests pass')
+  const [row] = escalations(k)
+  expect(row).toEqual(expect.objectContaining({ kind: 'rescue', prompt: 'make the tests pass', ran: 'M', to: 'L', why: 'it gave up' }))
+  expect(row.judged.tier).toBe('M')
+})
+
+test('near the weekly limit arne routes cheaper, keeps the Sonnet-first kinds, and still escalates a failure', async ($: any, on: any) => {
+  let v = { tier: 'M', effort: 'low', reason: 'small change' }
+  const k = logKit(on, 'claude-haiku-5-5', () => v)
+  k.weekly = 85
+  expect((await turn($, k.s, k.clock, 'add a flag to the script')).model).toBe('claude-haiku-5-5')
+  expect(k.notes.at(-1)).toContain('weekly limit 85% used')
+  expect((await turn($, k.s, k.clock, 'summarize the reports folder')).model).toBe('claude-sonnet-5-5')
+  v = { tier: 'M', effort: 'high', reason: 'a refactor' }
+  expect((await turn($, k.s, k.clock, 'refactor the parser')).model).toBe('claude-sonnet-5-5')
+  expect(k.s.efforts.at(-1)).toBe('medium')
+  expect((await turn($, k.s, k.clock, 'that is wrong, try again')).model).toBe('claude-opus-5-5')
+  // Under the threshold nothing is cheapened.
+  k.weekly = 50
+  v = { tier: 'M', effort: 'low', reason: 'small change' }
+  expect((await turn($, k.s, k.clock, 'add another flag to the other script')).model).toBe('claude-sonnet-5-5')
+})

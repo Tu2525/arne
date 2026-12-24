@@ -58,7 +58,12 @@ test('pin beats paused', async () => {
 })
 
 test('subagent priors', async () => {
-  expect((await route('find usages', { agentType: 'Explore', backends: [says('M')] }))?.tier).toBe('S')
+  expect((await route('find usages', { agentType: 'Explore', backends: [says('S')] }))?.tier).toBe('S')
+  // The judge's word that a search is more than one step is not overridden by the type's Haiku default.
+  expect((await route('map how auth flows through the app', { agentType: 'Explore', backends: [says('M')] }))?.tier).toBe('M')
+  // Without a judge a security search still does not default to Haiku.
+  expect((await route('look for security holes', { agentType: 'Explore' }))?.tier).toBe('M')
+  expect((await route('look for security holes', { agentType: 'Explore', backends: [says('S')] }))?.tier).toBe('M')
   expect((await route('find usages', { agentType: 'Explore', backends: [says('L')] }))?.tier).toBe('L')
   expect((await route('anything', { agentType: 'Plan' }))?.tier).toBe('L')
   expect(await route('x', { agentType: 'Explore', paused: true })).not.toBe(undefined)

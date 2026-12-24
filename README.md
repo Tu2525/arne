@@ -58,7 +58,7 @@ The band above the prompt is the control:
 | **cache** | Shows what a cold cache will cost |
 | **⚙** | Settings (also in `/config`) |
 
-`/arne` does the same from the prompt: `on`, `off`, `pin haiku|sonnet|opus [low|medium|high]`, `unpin`, `handoff`, `rescue look|fix|off`, `subagents auto|haiku|sonnet|opus|off`, `why`, `log`, `stats`, `backend haiku|heuristic|laya|jev`, `settings`.
+`/arne` does the same from the prompt: `on`, `off`, `pin haiku|sonnet|opus [low|medium|high]`, `unpin`, `handoff`, `rescue look|fix|off`, `notes on|off`, `subagents auto|haiku|sonnet|opus|off`, `why`, `log`, `stats`, `backend haiku|heuristic|laya|jev`, `settings`.
 
 ### Handoff
 
@@ -77,6 +77,12 @@ When a turn fails, arne runs a whole new Claude session (`claude -p`) on a smart
 - **Which model:** one above the one that failed (Haiku → Sonnet → Opus; after Opus, Opus at more effort).
 - **What it may do:** by default it can only read files. `/arne rescue fix` also lets it edit them, while your chat is still open in the same folder. It never gets MCP servers.
 - **Limits:** one per request, 3 per chat (`rescueMax`), $2 and 10 minutes each. It can't start another rescue. `/arne rescue off` turns it off.
+
+### Notes, the failure log and the weekly limit
+
+- **Notes:** each prompt leaves a line in the chat such as `arne: Sonnet · medium, file delivery`, with what it held back or moved up. It's for you, and isn't sent to the model. `/arne notes off` turns it off.
+- **Failure log:** each time a failure moves to a smarter model (a retry or a rescue), arne writes the request, the judge's pick and why it failed to `~/.claude/arne/escalations.jsonl`, on your machine only. It replays through the judge: `node --experimental-strip-types bench/router/judge.mjs ~/.claude/arne/escalations.jsonl preds.jsonl`, then `node bench/router/score.mjs ~/.claude/arne/escalations.jsonl preds.jsonl`. Its `label` is the tier it moved to, a guess at what the job needed.
+- **Weekly limit:** from 80% of your seven-day limit (`weeklyCheapAt`), new tasks go a step cheaper: Opus to Sonnet, light Sonnet work to Haiku, effort no higher than medium. File delivery, conversions, summaries and security work stay on Sonnet, and failures still move up.
 
 ### Stats
 
