@@ -1,3 +1,4 @@
+import { SYSTEM, systemOneBody } from './backends'
 import { expect, test } from 'claude-code/testing'
 
 import { parseVerdict, systemOneVerdict } from './backends'
@@ -115,4 +116,20 @@ test('failedAttempt: the person says so, or the same tool error twice with an ed
   expect(failedAttempt([typed, err(3), run, err(9)], 'next')).toBe(false) // no edit between: not a failed fix
   expect(failedAttempt([err(3), edit, err(9), typed], 'next')).toBe(false) // before the last prompt
   expect(failedAttempt([typed, err(3), edit, err(9), { role: 'user', content: 'next' }], 'next')).toBe(true) // new prompt already in
+})
+
+test('a short follow-up that asks for files, a conversion, a summary or a security check is judged afresh', async () => {
+  const prev: Decision = { tier: 'S', effort: 'low', reason: 'x', source: 'haiku' }
+  for (const text of ['send me those files', 'zip them up', 'attach the report', 'export it as pdf', 'download all of them', 'now a summary of that folder', 'is that secure?', 'audit it too'])
+    expect((await route(text, { prev, backends: [says('M')] }))?.tier).toBe('M')
+})
+
+test('both judges keep S for one quick lookup and start delivery, conversion, folder summary and security work at M', () => {
+  const judges = [SYSTEM, JSON.stringify(JSON.parse(systemOneBody('x')).questions.tier.criteria)]
+  for (const rules of judges) {
+    expect(rules).toContain('one quick lookup')
+    for (const kind of ['sending files', 'conversions', 'folder summaries', 'security']) expect(rules).toContain(kind)
+    expect(rules).not.toContain('search, read or list')
+    expect(rules).not.toContain('a search or read of the code')
+  }
 })

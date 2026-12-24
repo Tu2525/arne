@@ -16,6 +16,7 @@ https://github.com/user-attachments/assets/20300835-8253-4130-91c0-946e7c5370c5
 - **Shows its work.** The band above the prompt shows the model that's running and why it was picked. Every decision is logged with its cost to `~/.claude/arne/decisions.jsonl`, which never leaves your machine.
 - **Knows when switching costs more than staying.** On a warm cache, moving a big chat to a cheaper model can cost more than it saves. arne prices staying, switching and a handoff side by side.
 - **Hands off cleanly.** Haiku summarizes the chat to your clipboard so you can continue in a fresh chat on a cheaper tier.
+- **Works from your phone.** A prompt sent through Remote Control is never held for a cold cache, since the hold only shows on the computer running the session.
 - **Stays out of the way.** Pin a model whenever you want, and the pin lasts for that chat. `/arne off` turns routing off.
 
 ## Screenshots
@@ -87,7 +88,7 @@ This is off by default. When it's on, a subagent gets its model when it starts. 
 
 ### Known limit
 
-Plugins can't move the desktop app's model menu. arne switches with the real `/model`, but the menu can keep showing your last pick. The band always shows the model that's actually running.
+arne switches a prompt's model on the request itself, so nothing is dropped or sent again, and `/model` and the desktop app's model menu keep showing your last pick. The band always shows the model that's actually running. A pin or a handoff still runs the real `/model`.
 
 ## Bench
 
