@@ -58,7 +58,7 @@ The band above the prompt is the control:
 | **cache** | Shows what a cold cache will cost |
 | **⚙** | Settings (also in `/config`) |
 
-`/arne` does the same from the prompt: `on`, `off`, `pin haiku|sonnet|opus [low|medium|high]`, `unpin`, `handoff`, `subagents auto|haiku|sonnet|opus|off`, `why`, `log`, `stats`, `backend haiku|heuristic|laya|jev`, `settings`.
+`/arne` does the same from the prompt: `on`, `off`, `pin haiku|sonnet|opus [low|medium|high]`, `unpin`, `handoff`, `rescue look|fix|off`, `subagents auto|haiku|sonnet|opus|off`, `why`, `log`, `stats`, `backend haiku|heuristic|laya|jev`, `settings`.
 
 ### Handoff
 
@@ -68,6 +68,15 @@ Open it from the band's panel, from the cold-cache and heavy-chat alerts, or wit
 - **Clear:** arne runs `/clear`, switches tier and sends the summary as the first message. The old chat is saved to `arne-archive/` first.
 
 Once a chat passes 30k tokens, the panel shows one line per cheaper tier: what a handoff costs now, and how many turns until it pays off.
+
+### Rescue
+
+When a turn fails, arne runs a whole new Claude session (`claude -p`) on a smarter model, hands it a brief of the chat, and posts its report back into your chat, so you also see it from your phone. The report is saved to `arne-rescue.md`, with the command to resume that session.
+
+- **What counts as failed:** the turn ended on an error, or Haiku reads the request and the answer and says the work wasn't done, or arne's chat stopped to ask about something it could have done itself. A turn you stopped, a model's refusal, and a question that is really yours to answer don't count.
+- **Which model:** one above the one that failed (Haiku → Sonnet → Opus; after Opus, Opus at more effort).
+- **What it may do:** by default it can only read files. `/arne rescue fix` also lets it edit them, while your chat is still open in the same folder. It never gets MCP servers.
+- **Limits:** one per request, 3 per chat (`rescueMax`), $2 and 10 minutes each. It can't start another rescue. `/arne rescue off` turns it off.
 
 ### Stats
 
