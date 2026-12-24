@@ -114,12 +114,12 @@ export const mmss = (ms: number) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
 
-export type SwitchPlan = { tier: Tier; real: boolean; why: 'same' | 'boundary' | 'worth' | 'sticky' }
+export type SwitchPlan = { tier: Tier; real: boolean; why: 'same' | 'boundary' | 'upgrade' | 'worth' | 'sticky' }
 
 /**
- * Where this prompt's requests go, and whether the real /model moves.
- * The real model changes only at a cache boundary (chat model cold, or right after a compact).
- * While warm, requests stay on the chat's model unless routeWorth says the move pays.
+ * The model this prompt's requests run on; `real` says the chat moves there.
+ * A move up always happens. A move down happens at a cache boundary (the chat's model cold, or right after a
+ * compact) or where routeWorth says it pays; otherwise the warm chat stays on its model.
  */
 export function planSwitch(p: {
   decided: Tier
@@ -133,6 +133,7 @@ export function planSwitch(p: {
   const warm = (t: Tier) => (warmUntil[t] ?? 0) > now
   // After a compact the caller passes no warmUntil (the cache atom is cleared), so that is a boundary too.
   if (!warm(chat)) return { tier: decided, real: true, why: 'boundary' }
+  if (PRICE[decided] > PRICE[chat]) return { tier: decided, real: true, why: 'upgrade' }
   if (routeWorth(decided, chat, C, { to: warm(decided), inUse: true })) return { tier: decided, real: false, why: 'worth' }
   return { tier: chat, real: false, why: 'sticky' }
 }

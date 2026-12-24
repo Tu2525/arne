@@ -152,6 +152,10 @@ const HANDOFF_FILE = 'arne-handoff.md'
 const ARCHIVE_DIR = 'arne-archive'
 const SUMMARY_SYSTEM = 'Summarize this coding conversation for its next turn: goal, decisions and why, files changed (paths), exact errors, open questions, next step. Plain text, under 1500 words.'
 
+// The summary enters as a user message, so it says who is who: a later turn must not take arne for the person.
+const summaryHeader = (what: string) =>
+  `${what}, written by ${shortModel(live.compactModel)}. The user messages in it and after it are the user's own; arne only picks the model they run on and is not the user.`
+
 // Set before the first await, so two presses in the same tick still run one handoff; the atom draws "summarizing…".
 let handingOff = false
 async function handoff($: any, tier: Tier, surface?: string) {
@@ -173,7 +177,7 @@ async function handoff($: any, tier: Tier, surface?: string) {
     if (sum) await appendLog($, sum)
     const text = `# Handoff
 
-Summary of an earlier chat (written by ${shortModel(live.compactModel)} for arne):
+${summaryHeader('Summary of an earlier chat')}
 
 ${r.text}
 `
@@ -267,9 +271,9 @@ let failures = 0 // failed attempts reported at the current tier; the person's r
 const RANK: Record<Tier, number> = { S: 0, M: 1, L: 2 }
 let switching = false // arne's own /model is queued or running: the session model may still be the old one
 let lastResponseAt: number | undefined
-let arneSwitched = false // arne's own /model ran: the next main turn's cache writes are the switch's (17q)
+let arneSwitched = false // arne moved the model: the next main turn's cache writes are the switch's (17q)
 // Decisions made at prompt.submit, by text, for the turn.start of the same prompt.
-const planned = new Map<string, Decision>()
+const planned = new Map<string, Plan>()
 // Subagent decisions, by agentId, so each step of a run uses the effort picked at its spawn (17x).
 const agents = new Map<string, Decision | undefined>()
 // Picks whose spawn has not resolved yet: the subagent's first request can arrive before its agentId does.
@@ -277,7 +281,7 @@ const pendingPicks: Decision[] = []
 // A step of an agent with no pick yet claims the oldest pending pick on its model (effortless's helperEffortOf).
 function agentPick(agentId: string, model: string): Decision | undefined {
   if (agents.has(agentId)) return agents.get(agentId)
-  const i = pendingPicks.findIndex(d => tierOf(model) === d.tier)
+  const i = pendingPicks.findIndex(d => tierOf(model) === ((d as Run).base ?? d.tier))
   if (i < 0) return undefined
   const [d] = pendingPicks.splice(i, 1)
   agents.set(agentId, d)
@@ -286,6 +290,10 @@ function agentPick(agentId: string, model: string): Decision | undefined {
 
 // The band's pickers pin a tier, an effort, or both; the part left out is arne's to decide.
 type Pin = { tier?: Tier; effort?: Decision['effort'] }
+// A turn's decision: `tier` is the model its requests run on, `base` the session's model they are moved from.
+type Run = Decision & { base?: Tier }
+// `chat` is the model the chat was on before the decision; `run.tier` differing from it is a switch.
+type Plan = { decided: Decision; run: Run; chat?: Tier }
 type Settings = { enabled: boolean; pin: Pin | null; backend: string }
 
 // The userConfig values, as the engine holds them. arne's own writes (the band, Settings, /arne) go
@@ -635,7 +643,7 @@ async function decideMain($: any, text: string): Promise<Decision | undefined> {
   let d: Decision
   if (pin?.tier || pin?.effort) {
     const effort = pin.effort ?? (((await read($, appEffort)) ?? 'medium') as Decision['effort'])
-    d = { tier: pin.tier ?? tierOf(await $.session.model()) ?? 'M', effort, reason: 'pinned', source: 'pin', keepEffort: !pin.effort }
+    d = { tier: pin.tier ?? (await chatTier($)).chat ?? 'M', effort, reason: 'pinned', source: 'pin', keepEffort: !pin.effort }
   } else {
     const card = await taskCard($, c)
     const api: any = await $.session.messages({ as: 'api' }).catch(() => [])
@@ -662,64 +670,40 @@ async function decideMain($: any, text: string): Promise<Decision | undefined> {
   return sized
 }
 
-// The model the real /model should move to before this prompt, or undefined to stay.
-// A pin always moves; otherwise only where planSwitch says moving pays (a cache boundary, or worth it).
-async function switchTarget($: any, d: Decision): Promise<string | undefined> {
-  const chat = tierOf(await $.session.model())
-  if (!chat || d.tier === chat) return undefined
-  // An escalation moves even on a warm cache: a cold write costs less than failing again.
-  if (d.source === 'pin' || d.source === 'escalate') return MODEL[d.tier]
+// The session's model, and the one the chat is really on: arne moves requests, not /model, so the last main
+// turn's model stands while the session's model is still the one it was moved from.
+async function chatTier($: any): Promise<{ base?: Tier; chat?: Tier }> {
+  const base = tierOf(await $.session.model())
+  const cur: Run | null = await read($, currentAtom)
+  return { base, chat: base && cur?.base === base ? cur.tier : base }
+}
+
+// A typed prompt's plan: a pin or an escalation moves even on a warm cache (a cold write costs less than
+// failing again); otherwise planSwitch says (up always, down only where it pays).
+async function planFor($: any, decided: Decision): Promise<Plan> {
+  const { base, chat } = await chatTier($)
+  // A session model arne has no tier for (another family) is never moved.
+  if (!chat) return { decided, run: decided }
   const c: Cache | null = await read($, cache)
-  const plan = planSwitch({ decided: d.tier, chat, C: c?.C ?? 0, warmUntil: c?.warmUntil ?? {}, now: await $.clock.now() })
-  return plan.why === 'sticky' ? undefined : MODEL[d.tier]
+  const forced = decided.source === 'pin' || decided.source === 'escalate'
+  const tier = forced ? decided.tier : planSwitch({ decided: decided.tier, chat, C: c?.C ?? 0, warmUntil: c?.warmUntil ?? {}, now: await $.clock.now() }).tier
+  return { decided, run: { ...decided, tier, base }, chat }
 }
 
-// The effort the native /effort should move to before this prompt, or undefined to stay. Haiku takes
-// none, and while effortless is on the effort is its to set.
-// Effort is never typed as /effort any more: turn.step rewrites it silently on every request, so the
-// prompt is not dropped and re-sent for it. ponytail: the app's effort control keeps showing its old value.
-async function effortTarget(_$: any, _d: Decision, _model: string): Promise<Decision['effort'] | undefined> {
-  return undefined
-}
-
-// Runs the real /model and /effort, then sends the dropped prompt once, whether or not they worked.
-async function switchThenSend($: any, target: string | undefined, effort: Decision['effort'] | undefined, text: string) {
-  // The person may have picked a model while this waited: theirs stands.
-  if ((await modeOf($)) === 'on' && effort) {
-    try {
-      await $.command.run({ command: 'effort', args: effort })
-      await update($, appEffort, () => effort)
-    } catch {
-      $.ui.toast(`Could not set /effort to ${effort}`)
-    }
-  }
-  if ((await modeOf($)) === 'on' && target) {
-    const was = await read($, expectedAtom)
-    await update($, expectedAtom, () => target)
-    switching = true
-    try {
-      await $.command.run({ command: 'model', args: target })
-      arneSwitched = true
-    } catch {
-      await update($, expectedAtom, () => was)
-      planned.delete(text) // decided for a model it is not on: turn.start decides again
-      $.ui.toast(`Could not switch /model to ${shortModel(target)}; sending on the current model`)
-    } finally {
-      switching = false
-    }
-  }
-  await sendAsUser($, text)
+// A turn nobody typed (a notification, a prompt queued mid-turn) stays on the chat's model; only a pin moves it.
+async function stayPlan($: any, decided: Decision): Promise<Plan> {
+  const { base, chat } = await chatTier($)
+  if (!chat) return { decided, run: decided }
+  const c: Cache | null = await read($, cache)
+  return { decided, run: { ...decided, tier: decided.source === 'pin' ? decided.tier : fitTier(chat, c?.C ?? 0), base }, chat }
 }
 
 // A prompt arne sends for the person (a released hold, a continue) gets the typed prompt's treatment
-// here, since prompt.submit will not see it: decided, and the real /model moved first when it should.
+// here, since prompt.submit will not see it.
 async function routeAndSend($: any, text: string) {
   const d = await decideMain($, text)
-  if (d) planned.set(text, d)
-  const target = d && (await switchTarget($, d))
-  const effort = d && (await effortTarget($, d, target ?? (await $.session.model())))
-  if (target || effort) await switchThenSend($, target, effort, text)
-  else await sendAsUser($, text)
+  if (d) planned.set(text, await planFor($, d))
+  await sendAsUser($, text)
 }
 
 // $.fs has no append: read, then write the whole file. ponytail: O(n) per turn, fine below ~10k rows.
@@ -1019,7 +1003,11 @@ export const register: Register = (on, options) => {
     // ponytail: a manual pick of the tier arne already expects reads as arne's own and does not pause;
     // tell them apart by origin if command.run ever carries one for /model.
     const expected = await read($, expectedAtom)
-    const isOwn = expected !== null && tierOf(e.to_model) === tierOf(expected)
+    // While arne's requests run on another model, a pick by hand of the session's own model changes nothing
+    // the app can see, and is still the person asking for it.
+    const cur: Run | null = await read($, currentAtom)
+    const reclaimed = !switching && tierOf(e.from_model) === tierOf(e.to_model) && cur?.base !== undefined && cur.base !== cur.tier
+    const isOwn = expected !== null && tierOf(e.to_model) === tierOf(expected) && !reclaimed
     // A pick in the desktop app's picker is an input: it pins that tier, not a pause. Auto in the band's panel unpins.
     if (e.source === 'sdk' && !switching) {
       await update($, appPicker, () => e.to_model)
@@ -1065,7 +1053,7 @@ export const register: Register = (on, options) => {
       const kept = e.messages.slice(-KEEP_AFTER_COMPACT) // word for word after the summary (17v)
       return {
         messages: [
-          { role: 'user', text: `Summary of the conversation so far (written by Haiku for arne):\n\n${r.text}`, toolUses: [] },
+          { role: 'user', text: `${summaryHeader('Summary of the conversation so far')}\n\n${r.text}`, toolUses: [] },
           ...kept,
         ],
       }
@@ -1088,27 +1076,22 @@ export const register: Register = (on, options) => {
     return r
   }).catch(($, e, next) => next(e))
 
-  // A typed prompt is decided here, before its turn exists. On a cold, big chat it is held (17a). When
-  // the decision moves the model, the prompt is dropped, the real /model runs, and the prompt is sent
-  // again (17c): Claude's own picker then always shows the model the request runs on.
+  // A typed prompt is decided here, before its turn exists. On a cold, big chat one typed at this machine
+  // is held (17a); a remote one (origin bridge) never is, since the hold only shows here. A model move is
+  // made on the request itself (turn.step), so no prompt is dropped or sent twice to switch.
   on('prompt.submit', async ($, e, next) => {
     const typed = e.origin.kind === 'composer' || e.origin.kind === 'bridge'
-    // Left alone: commands, prompts typed into a running turn, and attachments (a resubmit would lose them).
+    // Left alone: commands, prompts typed into a running turn, and attachments (a held one would lose them).
     if (!typed || e.command || e.isMeta || e.turnId !== undefined || e.attachments?.length) return next(e)
     if ((await modeOf($)) !== 'on') return next(e)
-    if (!(await read($, held)) && (await coldOffer($, await $.clock.now()))) {
+    if (e.origin.kind !== 'bridge' && !(await read($, held)) && (await coldOffer($, await $.clock.now()))) {
       await update($, held, () => e.text)
       return { drop: 'arne is holding your message: the cache is cold. Pick Summarize, then send or Send as is above the prompt.' }
     }
     await update($, routing, () => true)
     const d = await decideMain($, e.text).finally(() => update($, routing, () => false))
-    if (d) planned.set(e.text, d)
-    const target = d && (await switchTarget($, d))
-    const effort = d && (await effortTarget($, d, target ?? (await $.session.model())))
-    if (!target && !effort) return next(e)
-    $.clock.after(0, () => switchThenSend($, target, effort, e.text))
-    const to = [target && shortModel(target), effort].filter(Boolean).join(' · ')
-    return { drop: `arne: switching to ${to} first; your message follows.` }
+    if (d) planned.set(e.text, await planFor($, d))
+    return next(e)
   }).catch(($, e, next) => next(e))
 
   on('command.run', { command: 'arne' }, async ($, e) => {
@@ -1224,6 +1207,21 @@ export const register: Register = (on, options) => {
   // resumed run. A pin is the main chat's, so it does not skip this.
   on('agent.spawn', async ($, e, next) => {
     const s = await settings($)
+    const main: Run | null = await read($, currentAtom)
+    const moved = main?.base !== undefined && main.base !== main.tier
+    // A fork reads the main chat's cache, which is on the model the main turn was moved to.
+    if (e.fork && moved && s.enabled) {
+      pendingPicks.push(main!)
+      let r
+      try {
+        r = await next(e)
+      } finally {
+        const i = pendingPicks.indexOf(main!)
+        if (i >= 0) pendingPicks.splice(i, 1)
+      }
+      if (r.agentId && !agents.has(r.agentId)) agents.set(r.agentId, main!)
+      return r
+    }
     if (live.subagents === 'off' || !s.enabled || e.fork || e.isTeammate || e.workflow || e.resume) return next(e)
     const now: number = await $.clock.now()
     const ceiling: Tier = TIER_OF[live.subagents] ?? 'L'
@@ -1256,7 +1254,9 @@ export const register: Register = (on, options) => {
       await appendLog($, { key: `agent:${r.agentId ?? e.tool_use_id}`, model: e.model, effort: '', reason: 'asked for', source: 'asked', out: 0, cacheRead: 0, text: e.prompt.slice(0, 4000), agent: e.subagentType, at: now })
       return r
     }
-    const parent = tierOf(e.parentModel) ?? 'L'
+    const asks = tierOf(e.parentModel)
+    // The main chat sends as the model its turn runs on, not the session's.
+    const parent = (moved && asks === main!.base ? main!.tier : asks) ?? 'L'
     // The type's own default counts as what it would have run on: Explore's is Haiku.
     const from: Tier = e.subagentType === 'Explore' ? 'S' : parent
     const brief = `${e.prompt.slice(0, 4000)}
@@ -1305,19 +1305,19 @@ export const register: Register = (on, options) => {
       if (expected === null) await update($, expectedAtom, () => model)
       await update($, sessionModel, () => model)
 
-      // Decided at prompt.submit for a typed prompt; anything else (a notification, a prompt typed
-      // mid-turn) is decided here, but its model can no longer move.
-      let decided = planned.get(e.text)
+      // Planned at prompt.submit for a typed prompt; anything else (a notification, a prompt typed
+      // mid-turn) is decided here and stays on the chat's model.
+      let plan = (await modeOf($)) === 'on' ? planned.get(e.text) : undefined
       planned.delete(e.text)
-      if (!decided) {
+      if (!plan) {
         await update($, routing, () => true)
-        decided = await decideMain($, e.text).finally(() => update($, routing, () => false))
+        const d = await decideMain($, e.text).finally(() => update($, routing, () => false))
+        plan = d && (await stayPlan($, d))
       }
-      // The request runs on the session's model, so the log and band say that model, with the reason.
-      const chat = tierOf(model)
+      const current = plan?.run
       // Held on the chat's model (cache warm, or mid-turn): the row keeps the decision's own reason and says what it waited for.
-      const waitFor = decided && chat && decided.tier !== chat ? MODEL[decided.tier] : undefined
-      const current = decided && chat && decided.tier !== chat ? { ...decided, tier: chat } : decided
+      const waitFor = plan && plan.decided.tier !== plan.run.tier ? MODEL[plan.decided.tier] : undefined
+      if (plan?.chat && plan.run.tier !== plan.chat) arneSwitched = true
       await update($, currentAtom, () => current ?? null)
       $.ui.status(statusOf(await modeOf($), model))
       if (current) {
@@ -1333,7 +1333,7 @@ export const register: Register = (on, options) => {
         }
         await update($, last, () => row)
         await update($, log, list => [...list, row].slice(-200))
-        await appendLog($, { ...row, text: e.text, decided: decided ? MODEL[decided.tier] : undefined })
+        await appendLog($, { ...row, text: e.text, decided: MODEL[plan!.decided.tier] })
       }
     }
 
@@ -1348,11 +1348,12 @@ export const register: Register = (on, options) => {
     const effortOwned = await read($, effortless)
     // `e` is the app's own request, before arne touches it: its effort is what the native control says.
     if (isMain && (e.effort ?? null) !== (await read($, appEffort))) await update($, appEffort, () => e.effort ?? null)
-    // No request's model is rewritten: the main loop's moves with the real /model (17c), a subagent's was
-    // set at agent.spawn (17x). Only the effort is set here.
-    const model = e.model
+    // The move to another model is made here, on the request; a subagent's was set at agent.spawn (17x), a
+    // fork follows the main turn. A model the engine chose instead (a fallback, a pick mid-turn) stands.
+    const base = (decision as Run | undefined)?.base
+    const model = decision && base && decision.tier !== base && tierOf(e.model) === base ? MODEL[decision.tier] : e.model
     const routed = decision
-      ? { ...e, model, effort: effortOwned || decision.keepEffort ? e.effort : tierOf(model) === 'S' ? undefined : decision.effort }
+      ? { ...e, model, effort: tierOf(model) === 'S' ? undefined : effortOwned || decision.keepEffort ? e.effort : decision.effort }
       : e
     const r = yield* next(routed)
     if (isMain) await cacheTouched($, routed.model, r.usage)
