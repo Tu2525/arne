@@ -99,6 +99,23 @@ test('a model move goes on the request itself: nothing dropped, resent or typed'
   expect(s.efforts.at(-1)).toBe(undefined)
 })
 
+test('a first prompt with an attachment is routed like any typed prompt', async ($: any, on: any) => {
+  const { s, clock } = engine(on)
+  judge(on, () => 'S')
+  const r = await turn($, s, clock, 'what is in this', (text: string) => ({ ...typed(text), attachments: [{ type: 'image' as const }] }))
+  expect(r.model).toBe('claude-haiku-5-5')
+})
+
+test('a typed slash command is routed, though its turn carries tags instead of the typed line', async ($: any, on: any) => {
+  const { s, clock } = engine(on)
+  judge(on, () => 'S')
+  await $.prompt.submit({ ...typed('/ponytail:ponytail ultra'), command: { name: 'ponytail:ponytail', args: 'ultra' } })
+  await clock.settle()
+  await $.turn.start({ text: '<command-message>ponytail:ponytail</command-message>\n<command-name>/ponytail:ponytail</command-name>\n<command-args>ultra</command-args>', turnId: 'cmd-1' })
+  await request($, s, 'cmd-1')
+  expect(s.sent.at(-1)).toBe('claude-haiku-5-5')
+})
+
 test('a chat that starts on Haiku moves up on a warm cache; a move down still waits for the cache', async ($: any, on: any) => {
   const { s, clock } = engine(on, 'claude-haiku-5-5')
   let tier = 'S'

@@ -1218,10 +1218,11 @@ export const register: Register = (on, options) => {
   // made on the request itself (turn.step), so no prompt is dropped or sent twice to switch.
   on('prompt.submit', async ($, e, next) => {
     const typed = e.origin.kind === 'composer' || e.origin.kind === 'bridge'
-    // Left alone: commands, prompts typed into a running turn, and attachments (a held one would lose them).
-    if (!typed || e.command || e.isMeta || e.turnId !== undefined) return next(e)
-    typedByPerson.add(e.text)
-    if (e.attachments?.length) return next(e)
+    // Left alone: prompts typed into a running turn.
+    if (!typed || e.isMeta || e.turnId !== undefined) return next(e)
+    typedByPerson.add(e.command ? `/${e.command.name}` : e.text)
+    // Commands and attachments are not judged or held here (a held one would lose them): turn.start routes them.
+    if (e.command || e.attachments?.length) return next(e)
     if ((await modeOf($)) !== 'on') return next(e)
     if (e.origin.kind !== 'bridge' && !(await read($, held)) && (await coldOffer($, await $.clock.now()))) {
       await update($, held, () => e.text)
@@ -1457,17 +1458,19 @@ export const register: Register = (on, options) => {
       if (expected !== null && !switching && tierOf(model) !== tierOf(expected) && s.enabled) await update($, isPaused, () => true)
       if (expected === null) await update($, expectedAtom, () => model)
       await update($, sessionModel, () => model)
-      const byPerson = typedByPerson.delete(e.text)
+      // A slash command's turn carries tags, not the line that was typed.
+      const command = e.text.startsWith('<command-') ? e.text.match(/<command-name>(\/[^<]+)</)?.[1] : undefined
+      const byPerson = typedByPerson.delete(command ?? e.text)
       const before: { ran?: Tier } | null = await read($, asking)
 
-      // Planned at prompt.submit for a typed prompt; anything else (a notification, a prompt typed
-      // mid-turn) is decided here and stays on the chat's model.
+      // Planned at prompt.submit for a typed prompt. A typed command or attachment is decided here and may
+      // move too; anything nobody typed (a notification, a prompt typed mid-turn) stays on the chat's model.
       let plan = (await modeOf($)) === 'on' ? planned.get(e.text) : undefined
       planned.delete(e.text)
       if (!plan) {
         await update($, routing, () => true)
         const d = await decideMain($, e.text).finally(() => update($, routing, () => false))
-        plan = d && (await stayPlan($, d))
+        plan = d && (byPerson ? await planFor($, d) : await stayPlan($, d))
       }
       const current = plan?.run
       // Held on the chat's model (cache warm, or mid-turn): the row keeps the decision's own reason and says what it waited for.
