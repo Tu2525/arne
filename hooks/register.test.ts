@@ -1203,3 +1203,108 @@ test('a request moved onto Haiku carries no effort, even where the effort is not
   expect((await turn($, s, clock, 'what is a mutex')).model).toBe('claude-haiku-5-5')
   expect(s.efforts.at(-1)).toBe(undefined)
 })
+
+// --- Rescue: a failed turn gets a second session on a smarter model ---
+
+function rescueKit(on: any, o: { failed?: boolean; env?: Record<string, string>; exitCode?: number } = {}) {
+  const e = engine(on, 'claude-sonnet-5-5')
+  const k = { ...e, checks: [] as string[], runs: [] as any[], disk: new Map<string, string>() }
+  on('env.get', (_$: unknown, x: { name: string }) => ({ value: x.name === 'HOME' ? '/home/t' : o.env?.[x.name] }))
+  on('fs.read', (_$: unknown, x: { path: string }) => ({ value: k.disk.get(x.path) ?? '' }))
+  on('fs.write', (_$: unknown, x: { path: string; text: string }) => (k.disk.set(x.path, x.text), { value: undefined }))
+  on('session.id', () => ({ value: 'chat-1' }))
+  on('session.messages', () => ({ value: [{ role: 'user', content: 'make the tests pass', text: 'make the tests pass', toolUses: [] }] }))
+  on('turn.complete', (_$: unknown, x: { answer: string }) => ({ text: x.answer }))
+  on('model.complete', (_$: unknown, x: { system: string; prompt: string }) => {
+    if (!x.system.startsWith('You check')) return { value: { text: '{"tier":"M","effort":"medium","reason":"x"}', isAnswered: true } }
+    k.checks.push(x.prompt)
+    return { value: { text: `{"failed":${o.failed ?? true},"why":"it gave up"}`, isAnswered: true } }
+  })
+  on('process.run', (_$: unknown, x: any) => {
+    k.runs.push(x)
+    const out = { result: 'The bug is in parse.ts line 3.', session_id: 'second-9', usage: { input_tokens: 9000, output_tokens: 500 } }
+    return { value: { exitCode: o.exitCode ?? 0, stdout: JSON.stringify(out), stderr: 'nope' } }
+  })
+  return k
+}
+// One typed turn, then the engine says how it ended.
+async function ends($: any, k: any, text: string, reason = 'answer') {
+  await turn($, k.s, k.clock, text)
+  await $.turn.complete({ turnId: `turn-${turns}`, reason, answer: 'I could not do it.', durationMs: 1, isAborted: reason === 'aborted' })
+  for (let i = 0; i < 5; i++) await k.clock.settle()
+}
+const after = (argv: string[], flag: string) => argv[argv.indexOf(flag) + 1]
+
+test('a turn that did not do the job runs a whole new session on a smarter model, and reports back in the chat', async ($: any, on: any) => {
+  const k = rescueKit(on)
+  await ends($, k, 'make the tests pass')
+  expect(k.checks.length).toBe(1)
+  expect(k.checks[0]).toContain('make the tests pass')
+  expect(k.checks[0]).toContain('I could not do it.')
+  expect(k.runs.length).toBe(1)
+  const run = k.runs[0]
+  expect(after(run.argv, '--model')).toBe('claude-opus-5-5')
+  expect(after(run.argv, '--tools')).toBe('Read,Grep,Glob')
+  expect(run.init.env.ARNE_RESCUE).toBe('1')
+  expect(run.init.stdin).toContain('make the tests pass')
+  expect(run.init.stdin).toContain('it gave up')
+  // The report is a turn in this chat (a remote client sees it), a file, and a toast.
+  expect(k.s.entered.at(-1)).toContain('The bug is in parse.ts line 3.')
+  expect(k.s.entered.at(-1)).toContain('second-9')
+  expect([...k.disk.entries()].find(([p]) => p.endsWith('arne-rescue.md'))?.[1]).toContain('parse.ts')
+  expect(k.s.toasts.join(' ')).toContain('Opus')
+  // Its cost counts in Stats as arne's own.
+  expect([...k.disk.values()].join('')).toContain('"kind":"rescue"')
+})
+
+test('a turn that did the job, one the person stopped and a refusal start nothing; an API error needs no check', async ($: any, on: any) => {
+  const k = rescueKit(on, { failed: false })
+  await ends($, k, 'make the tests pass')
+  expect(k.runs.length).toBe(0)
+  const checked = k.checks.length
+  await ends($, k, 'make the tests pass now', 'aborted')
+  await ends($, k, 'make the tests pass today', 'refusal')
+  expect(k.checks.length).toBe(checked)
+  expect(k.runs.length).toBe(0)
+  await ends($, k, 'make the tests pass again', 'error')
+  expect(k.checks.length).toBe(checked)
+  expect(k.runs.length).toBe(1)
+})
+
+test('rescues are capped per chat, and only a prompt of the person\'s is ever rescued', async ($: any, on: any) => {
+  const k = rescueKit(on)
+  await $.config.set({ key: 'arne.rescueMax', value: 2 })
+  // arne's own report turn, or a notification: no prompt of the person's.
+  await $.turn.start({ text: 'task finished', turnId: 'n1' })
+  await $.turn.complete({ turnId: 'n1', reason: 'answer', answer: 'no', durationMs: 1, isAborted: false })
+  for (let i = 0; i < 5; i++) await k.clock.settle()
+  expect(k.runs.length).toBe(0)
+  for (const t of ['fix the build', 'fix the lint', 'fix the docs']) await ends($, k, t)
+  expect(k.runs.length).toBe(2)
+  expect(k.s.toasts.join(' ')).toContain('limit of 2')
+})
+
+test('Rescue off starts nothing; fix lets the second session edit', async ($: any, on: any) => {
+  const k = rescueKit(on)
+  expect((await $.command.run({ command: 'arne', args: 'rescue off' })).text).toContain('off')
+  await ends($, k, 'make the tests pass')
+  expect([k.checks.length, k.runs.length]).toEqual([0, 0])
+  await $.command.run({ command: 'arne', args: 'rescue fix' })
+  await ends($, k, 'make the tests pass please')
+  expect(after(k.runs[0].argv, '--permission-mode')).toBe('acceptEdits')
+})
+
+test('inside a rescue session arne does nothing, so a rescue never starts another', async ($: any, on: any) => {
+  const k = rescueKit(on, { env: { ARNE_RESCUE: '1' } })
+  await ends($, k, 'make the tests pass', 'error')
+  expect(k.runs.length).toBe(0)
+  expect(k.s.sent.at(-1)).toBe('claude-sonnet-5-5')
+  expect([...k.disk.values()].join('')).not.toContain('"type":"usage"')
+})
+
+test('a rescue session that fails to run says so and sends nothing into the chat', async ($: any, on: any) => {
+  const k = rescueKit(on, { exitCode: 1 })
+  await ends($, k, 'make the tests pass')
+  expect(k.s.entered).toEqual(['make the tests pass'])
+  expect(k.s.toasts.join(' ')).toContain('did not finish')
+})
